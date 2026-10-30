@@ -73,7 +73,7 @@ def test_prompt_v2_structure():
     assert p.index("Step 1") < p.index("Step 2")
 
 def test_prompt_registry_and_hashes_differ():
-    assert set(PROMPTS) == {"v0.1", "v0.2"} and REQUIRES_EVIDENCE == {"v0.1": False, "v0.2": True}
+    assert {"v0.1", "v0.2"} <= set(PROMPTS) and REQUIRES_EVIDENCE["v0.1"] is False and REQUIRES_EVIDENCE["v0.2"] is True
     assert prompt_hash(LABELS, "v0.1") != prompt_hash(LABELS, "v0.2")
 
 def test_pipeline_v2_with_mock_evidence():

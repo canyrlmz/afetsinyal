@@ -28,12 +28,13 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agent import URGENT_LABEL                                  # noqa: E402
-from agent.decision import RULES                                # noqa: E402
+from agent.decision import RULES
+from agent.schema import SCHEMA_MODES                                # noqa: E402
 from agent.hf_data import load_dev_texts                        # noqa: E402
 from agent.io_v2 import attach_texts, load_part                 # noqa: E402
 from agent.llm_backends import MockLLM                          # noqa: E402
 from agent.pipeline import run_pipeline                         # noqa: E402
-from agent.prompt import PROMPTS, REQUIRES_EVIDENCE, check_labels, prompt_hash   # noqa: E402
+from agent.prompt import PROMPT_DEFAULTS, PROMPTS, REQUIRES_EVIDENCE, check_labels, prompt_hash   # noqa: E402
 from agent.router import fit_tau                                # noqa: E402
 from agent.sampling_eval import budget_table, prf               # noqa: E402
 
@@ -43,7 +44,8 @@ def main(argv=None):
     ap.add_argument("--results_dir", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--prompt", default="v0.2", choices=sorted(PROMPTS))
-    ap.add_argument("--rule", default="urgent_consensus", choices=RULES)
+    ap.add_argument("--rule", default=None, choices=RULES, help="verilmezse prompt sürümünün önerilen kuralı")
+    ap.add_argument("--schema", default=None, choices=SCHEMA_MODES, help="verilmezse prompt sürümünün önerilen modu")
     ap.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
     ap.add_argument("--max_new_tokens", type=int, default=160)
     ap.add_argument("--budget_max", type=float, default=0.20)
@@ -53,6 +55,8 @@ def main(argv=None):
     ap.add_argument("--mock", action="store_true", help="MockLLM (yalnızca yazılım testi)")
     ap.add_argument("--local_hf_dir", default=None, help="test: dev metinleri yerel parquet klasöründen")
     a = ap.parse_args(argv)
+    a.rule = a.rule or PROMPT_DEFAULTS[a.prompt]["rule"]
+    a.schema = a.schema or PROMPT_DEFAULTS[a.prompt]["schema"]
     os.makedirs(a.out, exist_ok=True)
 
     devA, classes = load_part(a.results_dir, "A")                # yalnızca dev-A
@@ -74,7 +78,9 @@ def main(argv=None):
         a.model, max_new_tokens=a.max_new_tokens)
     run_cfg = {"split": "devA", "n_devA": n, "pool_size": int(len(pool)), "r2_size": int(is_urg_pred.sum()) if a.include_r2 else 0,
                "budget_max": a.budget_max, "tau": cfg.tau, "prompt_version": a.prompt, "prompt_hash": prompt_hash(labels, a.prompt),
-               "rule": a.rule, "backend": backend.name, "backend_is_mock": backend.is_mock, "max_new_tokens": a.max_new_tokens,
+               "rule": a.rule, "schema_mode": a.schema, "require_evidence": REQUIRES_EVIDENCE[a.prompt],
+               "ml_tp_devA": ml_tp, "ml_fp_devA": ml_fp, "support_devA": support,
+               "backend": backend.name, "backend_is_mock": backend.is_mock, "max_new_tokens": a.max_new_tokens,
                "do_sample": False, "labels": labels, "python": sys.version.split()[0], "platform": platform.platform()}
     cfg_path = os.path.join(a.out, "run_config.json")
     if os.path.exists(cfg_path):
@@ -94,16 +100,17 @@ def main(argv=None):
     for i in range(0, len(todo), a.chunk):
         part = todo.iloc[i:i + a.chunk]
         rec = run_pipeline(part, backend, route_cfg, labels, rule=a.rule, prompt_fn=PROMPTS[a.prompt],
-                           require_evidence=REQUIRES_EVIDENCE[a.prompt])
+                           require_evidence=REQUIRES_EVIDENCE[a.prompt], schema_mode=a.schema)
         rec = rec.merge(part[["id", "true"]], on="id")
         rec.to_csv(rec_path, mode="a", header=not os.path.exists(rec_path), index=False)
         print(f"  {min(i + a.chunk, len(todo))}/{len(todo)} ({time.time() - t0:.0f} s)")
 
     rec = pd.read_csv(rec_path)
     r1 = rec[rec.route_reason == "R1"].merge(devA[["id", "urgent_margin"]], on="id", suffixes=("", "_devA"))
-    r1 = r1.assign(is_urgent=r1.true == URGENT_LABEL, llm_flag=r1.final_pred == URGENT_LABEL)
+    r1 = r1.assign(is_urgent=r1.true == URGENT_LABEL, llm_flag=r1.final_pred == URGENT_LABEL,
+                   review=r1.review_reason.notna() if "review_reason" in r1.columns else False)
     budgets = tuple(float(b) for b in a.budgets.split(","))
-    table = budget_table(r1[["urgent_margin", "is_urgent", "llm_flag"]], n_total=n, ml_tp=ml_tp, ml_fp=ml_fp,
+    table = budget_table(r1[["urgent_margin", "is_urgent", "llm_flag", "review"]], n_total=n, ml_tp=ml_tp, ml_fp=ml_fp,
                          support=support, budgets=budgets)
     table.to_csv(os.path.join(a.out, "devA_budget_table.csv"), index=False)
     called = rec[rec.llm_called]
@@ -112,6 +119,9 @@ def main(argv=None):
                "no_response_rate": float(called.llm_error.notna().mean()) if len(called) else None,
                "error_codes": called.error_code.value_counts().to_dict(),
                "consistency": called.consistency.value_counts().to_dict(),
+               "warnings": (called.warnings.dropna().astype(str).str.split(";").explode().value_counts().to_dict()
+                            if "warnings" in called.columns else {}),
+               "review_reasons": rec.review_reason.value_counts().to_dict() if "review_reason" in rec.columns else {},
                "latency_mean_s": float(called.latency_s.mean()) if len(called) else None,
                "latency_p95_s": float(called.latency_s.quantile(.95)) if len(called) else None,
                "prompt_tokens_mean": float(called.prompt_tokens.mean()) if called.prompt_tokens.notna().any() else None,

@@ -13,7 +13,7 @@ from typing import Callable, Optional
 import pandas as pd
 
 from . import URGENT_LABEL
-from .decision import DEFAULT_RULE, consistency, decide
+from .decision import DEFAULT_RULE, consistency, decide, review_reason
 from .llm_backends import LLMBackend, LLMResponse
 from .prompt import build_prompt, check_labels, has_injection_pattern
 from .router import RouterConfig, route
@@ -24,7 +24,8 @@ REQUIRED_COLUMNS = ("id", "text", "ml_pred", "urgent_margin")
 
 def run_pipeline(df: pd.DataFrame, backend: LLMBackend, router_cfg: RouterConfig, labels, rule: str = DEFAULT_RULE,
                  log_path: Optional[str] = None, prompt_fn: Callable = build_prompt,
-                 urgent_label: str = URGENT_LABEL, require_evidence: bool = False) -> pd.DataFrame:
+                 urgent_label: str = URGENT_LABEL, require_evidence: bool = False,
+                 schema_mode: str = "strict") -> pd.DataFrame:
     missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
     if missing:
         raise ValueError(f"eksik sütun(lar): {missing}")
@@ -37,7 +38,7 @@ def run_pipeline(df: pd.DataFrame, backend: LLMBackend, router_cfg: RouterConfig
         rec = {"id": row["id"], "ml_pred": row["ml_pred"], "urgent_margin": float(row["urgent_margin"]),
                "route_reason": reason, "message_has_injection_pattern": has_injection_pattern(row["text"]), "llm_called": False, "llm_error": None, "llm_raw": None, "valid": None,
                "error_code": None, "extraction": None, "llm_class": None, "llm_urgent_need": None,
-               "need_type": None, "location_in_text": None, "rationale": None, "urgent_evidence": None, "consistency": None, "latency_s": None,
+               "need_type": None, "location_in_text": None, "rationale": None, "urgent_evidence": None, "evidence_ok": None, "warnings": None, "consistency": None, "latency_s": None,
                "backend_latency_s": None,
                "prompt_tokens": None, "completion_tokens": None, "backend": backend.name, "backend_is_mock": backend.is_mock}
         parsed = None
@@ -54,16 +55,19 @@ def run_pipeline(df: pd.DataFrame, backend: LLMBackend, router_cfg: RouterConfig
             if resp.error or resp.text is None:
                 rec.update(llm_error=resp.error or "empty_response", valid=False, error_code=resp.error or "empty_response")
             else:
-                v = validate(resp.text, labels, row["text"], require_evidence=require_evidence)
-                rec.update(valid=v.ok, error_code=v.error, extraction=v.extraction)
+                v = validate(resp.text, labels, row["text"], require_evidence=require_evidence, mode=schema_mode)
+                rec.update(valid=v.ok, error_code=v.error, extraction=v.extraction,
+                           warnings=";".join(v.warnings) if v.warnings else None)
                 if v.ok:
                     parsed = v.data
                     rec.update(llm_class=parsed["predicted_class"], llm_urgent_need=parsed["urgent_need"],
                                need_type=parsed["need_type"], location_in_text=parsed["location_in_text"],
                                rationale=parsed["short_rationale"], urgent_evidence=parsed.get("urgent_evidence"),
+                               evidence_ok=parsed.get("evidence_ok"),
                                consistency=consistency(parsed, urgent_label))
         final, source = decide(row["ml_pred"], reason, parsed, rule=rule, urgent_label=urgent_label)
-        rec.update(final_pred=final, final_source=source, rule=rule)
+        rec.update(final_pred=final, final_source=source, rule=rule, schema_mode=schema_mode,
+                   review_reason=review_reason(reason, parsed, rec["llm_called"]))
         records.append(rec)
     out = pd.DataFrame(records)
     if log_path:

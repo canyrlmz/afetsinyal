@@ -61,7 +61,7 @@ def budget_table(pool: pd.DataFrame, n_total: int, ml_tp: int, ml_fp: int, suppo
     """pool: ML'in acil demediği ve LLM'e TAMAMI gönderilmiş, marja göre en üstteki mesajlar.
     Sütunlar: urgent_margin, is_urgent (gerçek), llm_flag (ajan kuralına göre acil işaretlendi mi).
     Her bütçe için, havuzun en üstteki round(n_total*b) mesajı kullanılır (havuz yeterince büyük olmalı)."""
-    need = {"urgent_margin", "is_urgent", "llm_flag"}
+    need = {"urgent_margin", "is_urgent", "llm_flag"}               # isteğe bağlı: "review" (insan incelemesi kuyruğu)
     if not need <= set(pool.columns):
         raise ValueError(f"eksik sütun(lar): {sorted(need - set(pool.columns))}")
     pool = pool.sort_values("urgent_margin", ascending=False).reset_index(drop=True)
@@ -72,12 +72,17 @@ def budget_table(pool: pd.DataFrame, n_total: int, ml_tp: int, ml_fp: int, suppo
             raise ValueError(f"bütçe %{100*b:g} için {k} mesaj gerekir; havuzda {len(pool)} var")
         sel = pool.iloc[:k]
         add_tp = int((sel.is_urgent & sel.llm_flag).sum()); add_fp = int((~sel.is_urgent & sel.llm_flag).sum())
-        covered = int(sel.is_urgent.sum())
+        covered = int(sel.is_urgent.sum()); neg = int((~sel.is_urgent).sum())
         P, R, F = prf(ml_tp + add_tp, ml_fp + add_fp, support - ml_tp - add_tp)
-        rows.append({"budget": b, "routed": k, "covered_missed_urgent": covered, "added_TP": add_tp, "added_FP": add_fp,
-                     "llm_recall_on_covered": add_tp / covered if covered else float("nan"),
-                     "precision": P, "recall": R, "f1": F,
-                     "false_alarms_per_rescued": add_fp / add_tp if add_tp else float("inf")})
+        row = {"budget": b, "routed": k, "covered_missed_urgent": covered, "added_TP": add_tp, "added_FP": add_fp,
+               "llm_recall_on_covered": add_tp / covered if covered else float("nan"),
+               "false_alarm_rate_routed_neg": add_fp / neg if neg else float("nan"),
+               "precision": P, "recall": R, "f1": F,
+               "false_alarms_per_rescued": add_fp / add_tp if add_tp else float("inf")}
+        if "review" in sel.columns:
+            rv = sel.review.fillna(False).astype(bool)
+            row.update(review_queue=int(rv.sum()), urgent_in_review=int((rv & sel.is_urgent).sum()))
+        rows.append(row)
     P0, R0, F0 = prf(ml_tp, ml_fp, support - ml_tp)
     rows.insert(0, {"budget": 0.0, "routed": 0, "covered_missed_urgent": 0, "added_TP": 0, "added_FP": 0,
                     "llm_recall_on_covered": float("nan"), "precision": P0, "recall": R0, "f1": F0,

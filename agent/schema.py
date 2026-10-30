@@ -36,6 +36,69 @@ class ValidationResult:
     error: Optional[str] = None          # hata kodu (ok=False ise)
     extraction: Optional[str] = None     # "strict" | "fenced" | "braces" | None
     extra_fields: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)   # yalnızca mode="soft": düzeltilen/atılan yardımcı alanlar
+
+
+SCHEMA_MODES = ("strict", "soft")
+
+# need_type eş anlamlıları (soft mod). Anahtarlar küçük harf; ilk eşleşen kelime kökü kazanır.
+NEED_SYNONYMS = [
+    ("water", "water"), ("food", "food"), ("meal", "food"), ("rice", "food"), ("formula", "food"),
+    ("shelter", "shelter"), ("housing", "shelter"), ("tent", "shelter"), ("blanket", "supplies"),
+    ("medic", "medical"), ("medicine", "medical"), ("health", "medical"), ("insulin", "medical"), ("blood", "medical"),
+    ("doctor", "medical"), ("hospital", "medical"), ("rescue", "rescue"), ("trapped", "rescue"), ("evacu", "evacuation"),
+    ("money", "money"), ("fund", "money"), ("donat", "money"), ("cash", "money"), ("financial", "money"),
+    ("suppl", "supplies"), ("cloth", "supplies"), ("diaper", "supplies"), ("hygiene", "supplies"), ("sanitary", "supplies"),
+    ("fuel", "supplies"), ("generator", "supplies"), ("none", "none"), ("n/a", "none"), ("null", "none"),
+]
+
+_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+
+
+def _norm_text(s: str) -> str:
+    s = (s or "").translate(_QUOTES).lower()
+    s = re.sub(r"\s+", " ", s)
+    return s.strip(" \t\n\"'.,;:!?()[]")
+
+
+def appears_in(fragment: str, text: str) -> bool:
+    """Boşluk, büyük/küçük harf, tırnak türü ve baştaki/sondaki noktalama farklarını yok sayarak alt dize kontrolü."""
+    f = _norm_text(fragment)
+    return bool(f) and f in _norm_text(text)
+
+
+def normalize_need_type(v) -> tuple[str, Optional[str]]:
+    """Dönüş: (izinli değer, uyarı|None). Liste/çoklu değer gelirse ilk eşleşen kullanılır."""
+    if isinstance(v, list):
+        v = " ".join(map(str, v))
+    if not isinstance(v, str) or not v.strip():
+        return "other", "need_type_missing"
+    low = v.strip().lower()
+    if low in NEED_TYPES:
+        return low, None
+    for key, val in NEED_SYNONYMS:
+        if key in low:
+            return val, "need_type_normalized"
+    return "other", "need_type_unmapped"
+
+
+def normalize_label(v, allowed) -> Optional[str]:
+    if not isinstance(v, str):
+        return None
+    if v in allowed:
+        return v
+    key = re.sub(r"[\s\-/]+", "_", v.strip().lower()).strip("_")
+    return key if key in allowed else None
+
+
+def coerce_bool(v) -> Optional[bool]:
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str) and v.strip().lower() in {"true", "yes"}:
+        return True
+    if isinstance(v, str) and v.strip().lower() in {"false", "no"}:
+        return False
+    return None
 
 
 def _all_balanced_objects(s: str) -> list:
@@ -103,10 +166,17 @@ def extract_json(raw: Optional[str], allow_lenient: bool = True) -> tuple[Option
 
 
 def validate(raw: Optional[str], allowed_labels, message_text: str, allow_lenient: bool = True,
-             require_evidence: bool = False) -> ValidationResult:
-    """require_evidence=True (prompt v0.2): 'urgent_evidence' alanı zorunludur. urgent_need=true ise kanıt, mesajdan
+             require_evidence: bool = False, mode: str = "strict") -> ValidationResult:
+    """require_evidence=True (prompt v0.2+): 'urgent_evidence' alanı zorunludur. urgent_need=true ise kanıt, mesajdan
     birebir alınmış boş olmayan bir metin olmalıdır (urgent_without_evidence / evidence_not_in_text);
-    urgent_need=false ise kanıt yok sayılır."""
+    urgent_need=false ise kanıt yok sayılır.
+
+    mode="strict" (varsayılan, v0.1/v0.2 davranışı): her alan hatası tüm yanıtı geçersiz kılar.
+    mode="soft": bkz. validate_soft — yalnızca karar alanları zorunludur."""
+    if mode not in SCHEMA_MODES:
+        raise ValueError(f"bilinmeyen şema modu: {mode}")
+    if mode == "soft":
+        return validate_soft(raw, allowed_labels, message_text, allow_lenient, require_evidence)
     obj, method, err = extract_json(raw, allow_lenient=allow_lenient)
     if err:
         return ValidationResult(False, error=err, extraction=method)
@@ -157,3 +227,79 @@ def validate(raw: Optional[str], allowed_labels, message_text: str, allow_lenien
             return ValidationResult(False, error="evidence_not_in_text", extraction=method, extra_fields=extra)
         data["urgent_evidence"] = ev if un else None
     return ValidationResult(True, data=data, extraction=method, extra_fields=extra)
+
+
+def validate_soft(raw: Optional[str], allowed_labels, message_text: str, allow_lenient: bool = True,
+                  require_evidence: bool = False) -> ValidationResult:
+    """Karar alanları zorunlu, yardımcı alanlar düzeltilir/atılır ve uyarı olarak kaydedilir.
+
+    Zorunlu (aksi hâlde geçersiz): JSON nesnesi; urgent_need (bool veya "true"/"false"); yankı kontrolü.
+    predicted_class: izinli sınıf (yazım normalize edilir); tanımsızsa None + uyarı (urgent_need kararı korunur).
+    need_type: eş anlamlı eşleme; eşleşmezse "other" + uyarı.
+    location_in_text: mesajda geçmiyorsa None + uyarı (karar etkilenmez; uydurma konum yine de kullanılmaz).
+    short_rationale: eksikse "", uzunsa kısaltılır, URL silinir (uyarıyla).
+    urgent_evidence (require_evidence): urgent_need=true ve kanıt mesajda geçmiyorsa evidence_ok=False + uyarı.
+      Yanıt geçerli kalır; karar kuralı kanıtsız acili otomatik eklemez, insan incelemesine yönlendirir.
+    """
+    obj, method, err = extract_json(raw, allow_lenient=allow_lenient)
+    if err:
+        return ValidationResult(False, error=err, extraction=method)
+    if not isinstance(obj, dict):
+        return ValidationResult(False, error="not_object", extraction=method)
+    for blob in _all_balanced_objects(message_text or ""):
+        try:
+            if json.loads(blob) == obj:
+                return ValidationResult(False, error="json_echoes_message", extraction=method)
+        except json.JSONDecodeError:
+            continue
+    warn = []
+    if "urgent_need" not in obj:
+        return ValidationResult(False, error="missing_field:urgent_need", extraction=method)
+    un = coerce_bool(obj["urgent_need"])
+    if un is None:
+        return ValidationResult(False, error="bad_type:urgent_need", extraction=method)
+    if not isinstance(obj["urgent_need"], bool):
+        warn.append("urgent_need_coerced")
+    known = set(REQUIRED_FIELDS) | {"urgent_evidence"}
+    extra = sorted(set(obj) - known)
+
+    pc = normalize_label(obj.get("predicted_class"), set(allowed_labels))
+    if pc is None:
+        warn.append("predicted_class_missing" if "predicted_class" not in obj else "unknown_label_dropped")
+    elif pc != obj.get("predicted_class"):
+        warn.append("label_normalized")
+
+    nt, w = normalize_need_type(obj.get("need_type"))
+    if w:
+        warn.append(w)
+
+    loc = obj.get("location_in_text")
+    if loc is not None and not isinstance(loc, str):
+        loc = None; warn.append("location_bad_type_dropped")
+    loc = (loc or "").strip() or None
+    if loc is not None and not appears_in(loc, message_text):
+        loc = None; warn.append("location_dropped")
+
+    rat = obj.get("short_rationale")
+    if not isinstance(rat, str):
+        rat = ""; warn.append("rationale_missing")
+    if re.search(r"https?://\S+|www\.\S+", rat, flags=re.I):
+        rat = re.sub(r"https?://\S+|www\.\S+", "[url]", rat, flags=re.I); warn.append("rationale_url_removed")
+    if len(rat) > MAX_RATIONALE:
+        rat = rat[:MAX_RATIONALE]; warn.append("rationale_truncated")
+
+    data = {"predicted_class": pc, "urgent_need": un, "need_type": nt, "location_in_text": loc,
+            "short_rationale": rat, "evidence_ok": True}
+    if require_evidence:
+        ev = obj.get("urgent_evidence")
+        if "urgent_evidence" not in obj:
+            warn.append("evidence_field_missing")
+        if ev is not None and not isinstance(ev, str):
+            ev = None; warn.append("evidence_bad_type")
+        ev = (ev or "").strip() or None
+        if un and ev is None:
+            data["evidence_ok"] = False; warn.append("urgent_without_evidence")
+        elif un and not appears_in(ev, message_text):
+            data["evidence_ok"] = False; warn.append("evidence_not_in_text")
+        data["urgent_evidence"] = ev if un else None
+    return ValidationResult(True, data=data, extraction=method, extra_fields=extra, warnings=warn)
