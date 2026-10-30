@@ -54,3 +54,16 @@ def test_resume_previous_copies_verified_output_without_overwrite(tmp_path):
     other = tmp_path / "work2" / "experiments"
     with pytest.raises(SystemExit):
         kaggle_run.resume_previous(str(tmp_path / "input"), str(other), "r1")   # manifest tutmuyor
+
+
+def test_translate_mode_builds_command_without_test_split(tmp_path, monkeypatch):
+    inp = tmp_path / "input"; bundle(inp)
+    work = tmp_path / "work" / "HumAID"; work.parent.mkdir()
+    calls = []
+    monkeypatch.setattr(kaggle_run, "sh", lambda args, env=None, cwd=None: calls.append(args) or 0)
+    rc = kaggle_run.main(["--mode", "translate", "--name", "mt_full", "--input_root", str(inp), "--work", str(work),
+                          "--no_install", "--skip_tests"])
+    cmd = calls[-1]
+    assert rc == 0 and cmd[1].endswith("translate_dataset.py")
+    assert cmd[cmd.index("--splits") + 1] == "train,dev" and "--fp16" in cmd
+    assert cmd[cmd.index("--out") + 1].endswith(os.path.join("experiments", "mt_full"))

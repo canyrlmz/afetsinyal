@@ -96,7 +96,7 @@ def resume_previous(input_root: str, runs: str, name: str) -> None:
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["check", "smoke", "full"], default="check")
+    ap.add_argument("--mode", choices=["check", "smoke", "full", "translate"], default="check")
     ap.add_argument("--name", default=None, help="deney adı (smoke/full için zorunlu)")
     ap.add_argument("--prompt", default="v0.4")
     ap.add_argument("--revision", default=None, help="model commit'i (full çalıştırmada önerilir)")
@@ -139,6 +139,10 @@ def main(argv=None):
         return 0
 
     sh(["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv"], env)
+    if a.mode == "translate":                       # HumAID train+dev → Türkçe (test indirilmez)
+        args = [sys.executable, os.path.join(project, "scripts", "translate_dataset.py"), "--out", os.path.join(runs, a.name),
+                "--splits", "train,dev", "--fp16", "--batch", "64", "--chunk", "2048"]
+        return finish(sh(args, env), os.path.join(runs, a.name))
     args = [sys.executable, os.path.join(project, "scripts", "colab.py"), "run", a.name, "--prompt", a.prompt,
             "--dtype", "float16", "--chunk", str(a.chunk)]
     if a.mode == "smoke":
@@ -155,8 +159,10 @@ def main(argv=None):
         args += ["--model", a.model]
     if a.quant:
         args += ["--quant", a.quant]
-    rc = sh(args, env)
-    run_dir = os.path.join(runs, a.name)
+    return finish(sh(args, env), os.path.join(runs, a.name))
+
+
+def finish(rc: int, run_dir: str) -> int:
     if os.path.isdir(run_dir):
         n = manifest.make(run_dir, os.path.join(run_dir, "MANIFEST.sha256"))
         print(f"Deney manifestosu yazıldı ({n} dosya): {run_dir}/MANIFEST.sha256")

@@ -1,5 +1,14 @@
 # Değişiklik günlüğü
 
+## 0.6.0 — 2026-10-30 (Türkçe çeviri hattı)
+- `agent/mt_prep.py`: çeviri öncesi temizlik (RT/URL/kullanıcı adı, bozuk emoji kalıntıları, hashtag bölme —
+  CamelCase + train metninden unigram Viterbi, "relief" → "aid" sözlüğü). Pilot (50 tweet): TR çıktıda hashtag 61 → 0,
+  İngilizce kalıntı 16 → 1.
+- `scripts/translate_pilot.py`, `scripts/translate_dataset.py` (train+dev, test indirilmez; benzersiz metin önbelleği;
+  atomik, devam edebilir; model commit'i + temizlik kodu özeti değişirse devam reddedilir).
+- `kaggle_run.py --mode translate`; requirements-gpu: sentencepiece. Windows: sentencepiece pyarrow'dan önce yüklenir.
+- Testler: `test_mt_prep.py` (3), çeviri modu (1). Toplam 166.
+
 ## 0.5.0 — 2026-10-30 (tez demosu)
 - `scripts/train_baseline_model.py`: baseline v2 modelini yeniden eğitir; dev tahminleri birebir değilse kaydetmez
   (7.793/7.793 aynı, skor farkı ≤ 4,4e-16). Model `D:/HumAID/models/baseline_v2/` (git dışı) + `model_info.json`.
