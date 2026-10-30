@@ -1,5 +1,11 @@
 # Değişiklik günlüğü
 
+## 0.4.0 — 2026-10-30
+- Prompt **v0.5** (`build_prompt_v5`): acil tanımı HumAID `requests_or_urgent_needs` açıklamasına hizalandı, 
+  `rescue_volunteering_or_donation_effort` ile sınır tanımlandı, urgent_need ile sınıf tutarlılığı istendi, 6 uydurma
+  örnek. Ortak `LABEL_DEFINITIONS` değişmedi; v0.1–v0.4 hash'leri aynı (v0.4: 2435782e0cab168c).
+- `docs/ANALYSIS_v0.4_R2.md`; `tests/test_prompt_v5.py` (2). Toplam 157.
+
 ## 0.3.2 — 2026-10-30
 - `colab.py run/diagnose` ve `kaggle_run.py`: `--budgets` (raporlanan bütçeler), `kaggle_run.py`: `--budget_max`,
   `--include_r2` (ML'in acil dediği dev-A mesajlarını LLM'e doğrulatma kolu). Test: R2 + küçük bütçe (toplam 155).
