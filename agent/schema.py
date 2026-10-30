@@ -68,7 +68,7 @@ def appears_in(fragment: str, text: str) -> bool:
 
 
 def normalize_need_type(v) -> tuple[str, Optional[str]]:
-    """Dönüş: (izinli değer, uyarı|None). Liste/çoklu değer gelirse ilk eşleşen kullanılır."""
+    """Dönüş: (izinli değer, uyarı|None). Birden çok ihtiyaç yazılmışsa metinde ilk geçen kullanılır."""
     if isinstance(v, list):
         v = " ".join(map(str, v))
     if not isinstance(v, str) or not v.strip():
@@ -76,9 +76,9 @@ def normalize_need_type(v) -> tuple[str, Optional[str]]:
     low = v.strip().lower()
     if low in NEED_TYPES:
         return low, None
-    for key, val in NEED_SYNONYMS:
-        if key in low:
-            return val, "need_type_normalized"
+    hits = [(low.find(key), val) for key, val in NEED_SYNONYMS if key in low]
+    if hits:
+        return min(hits)[1], "need_type_normalized"          # metinde ilk geçen ihtiyaç
     return "other", "need_type_unmapped"
 
 

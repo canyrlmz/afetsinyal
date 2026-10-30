@@ -1,0 +1,12 @@
+# Prompt sürüm geçmişi
+
+| Sürüm | Nerede | Önerilen şema / kural | Değişiklik | Gerçek model sonucu |
+|---|---|---|---|---|
+| v0.1 | `agent/prompt.py` (`build_prompt`) | strict / urgent_consensus | İlk taslak; 10 sınıf + urgent_need | — |
+| v0.2 | `agent/prompt.py` (`build_prompt_v2`) | strict / urgent_consensus | Önce acil kararı; birebir kanıt (`urgent_evidence`) zorunlu; "emin değilsen false" | — |
+| strict (kullanıcı) | kullanıcının Colab'ı | — | Gevşek prompt'a göre yanlış alarmı azalttı (dev-A 97 negatif: 44 → 23) | dev-B dengeli: recall 28/43, yanlış alarm 82/300 (dev-B artık incelenmiş sayılır) |
+| v0.3 | kullanıcının Colab'ı — **metin bu depoda yok** | (kayıtlı: urgent_consensus, strict) | JSON boolean düzeltmesi | dev-A %20 havuz (780): geçerli %90,26; eklenen TP 0, FP 0 |
+| v0.4 | `agent/prompt.py` (`build_prompt_v4`) | soft / need_evidence | v0.2 anlamı korunur; need_type tek kelime ve listeden, konum yalnızca birebir ya da null, kanıt 3–12 kelime birebir, gerekçe ≤ 20 kelime, tek satır JSON | henüz çalıştırılmadı |
+
+v0.3 metnini bu depoya eklemek için kullanıcının Colab'daki `agent/prompt.py` dosyası gereklidir.
+Her çalıştırmanın `run_config.json` dosyası prompt hash'ini içerir; aynı sürüm adı farklı metinle kullanılırsa hash farkı görünür.
