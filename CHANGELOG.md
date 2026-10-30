@@ -1,5 +1,11 @@
 # Değişiklik günlüğü
 
+## 0.4.1 — 2026-10-30
+- 4bit (bitsandbytes NF4) yükleme: `HFChatBackend(quantization="4bit")`, `--quant 4bit` (run_devA_pool, colab.py,
+  kaggle_run.py); `kaggle_run.py --model`. `run_config.json`'a `quantization`, bitsandbytes/accelerate sürümleri.
+  requirements-gpu: bitsandbytes 0.50.2, accelerate 1.15.0. `tests/test_hf_quant.py` (3). Toplam 160.
+- `docs/ANALYSIS_v0.5.md`.
+
 ## 0.4.0 — 2026-10-30
 - Prompt **v0.5** (`build_prompt_v5`): acil tanımı HumAID `requests_or_urgent_needs` açıklamasına hizalandı, 
   `rescue_volunteering_or_donation_effort` ile sınır tanımlandı, urgent_need ile sınıf tutarlılığı istendi, 6 uydurma

@@ -104,6 +104,8 @@ def main(argv=None):
     ap.add_argument("--budget_max", type=float, default=None, help="R1 havuz bütçesi (verilmezse colab.py varsayılanı 0.20)")
     ap.add_argument("--budgets", default=None, help="raporlanan bütçeler, ör. 0.01,0.02 (budget_max'ı aşmamalı)")
     ap.add_argument("--include_r2", action="store_true", help="ML'in acil dediği dev-A mesajlarını da LLM'e doğrulat")
+    ap.add_argument("--model", default=None, help="verilmezse Qwen/Qwen2.5-1.5B-Instruct")
+    ap.add_argument("--quant", default=None, choices=["4bit"])
     ap.add_argument("--input_root", default="/kaggle/input")
     ap.add_argument("--work", default="/kaggle/working/HumAID")
     ap.add_argument("--hf_home", default="/tmp/hf_cache", help="model/veri önbelleği (çıktı klasörü dışında)")
@@ -149,6 +151,10 @@ def main(argv=None):
         args += ["--budgets", a.budgets]
     if a.include_r2:
         args.append("--include_r2")
+    if a.model:
+        args += ["--model", a.model]
+    if a.quant:
+        args += ["--quant", a.quant]
     rc = sh(args, env)
     run_dir = os.path.join(runs, a.name)
     if os.path.isdir(run_dir):

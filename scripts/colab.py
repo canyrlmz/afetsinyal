@@ -80,7 +80,7 @@ def run(a):
     for flag in ["rule", "schema"]:
         if getattr(a, flag):
             args += [f"--{flag}", getattr(a, flag)]
-    for flag in ["dtype", "device", "revision", "threads", "chunk", "budgets"]:
+    for flag in ["dtype", "device", "revision", "threads", "chunk", "budgets", "quant"]:
         if getattr(a, flag) is not None:
             args += [f"--{flag}", str(getattr(a, flag))]
     if a.include_r2:
@@ -120,6 +120,7 @@ def main():
     r.add_argument("--include_r2", action="store_true"); r.add_argument("--smoke", action="store_true")
     r.add_argument("--dtype", default=None, choices=["float16", "bfloat16", "float32"]); r.add_argument("--device", default=None)
     r.add_argument("--revision", default=None, help="model commit'i (sabitlemek için)")
+    r.add_argument("--quant", default=None, choices=["4bit"])
     r.add_argument("--threads", type=int, default=None); r.add_argument("--chunk", type=int, default=None)
     r.add_argument("--budgets", default=None, help="raporlanan bütçeler (budget_max'ı aşmamalı), ör. 0.01,0.02")
     r.add_argument("--mock", action="store_true", help="MockLLM (yalnızca yazılım testi; gerçek sonuç değildir)")

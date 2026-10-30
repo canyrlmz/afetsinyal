@@ -1,6 +1,8 @@
 # Bulut GPU ortamı (Kaggle / RunPod / Modal). torch platformun CUDA'lı sürümü kullanılır (yeniden kurulmaz);
 # sürümü her çalıştırmada run_config.json → versions alanına yazılır.
 transformers==4.57.6
+bitsandbytes==0.50.2
+accelerate==1.15.0
 pandas==2.2.3
 scikit-learn==1.6.1
 pyarrow==18.1.0

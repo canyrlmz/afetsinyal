@@ -43,13 +43,13 @@ from agent.checkpoint import (CheckpointError, append_records, atomic_write_byte
 # Ortam bilgisi: kaydedilir ama devam ederken karşılaştırılmaz.
 ENV_KEYS = {"python", "platform", "versions", "started_utc", "resumed_utc"}
 # Sonradan eklenen alanlar: eski (ör. Colab v0.3) yapılandırmalarda yok; yalnızca eski dosyada varsa karşılaştırılır.
-NEW_KEYS = {"dtype", "model_revision", "device", "model_commit"}
+NEW_KEYS = {"dtype", "model_revision", "device", "model_commit", "quantization"}
 
 
 def package_versions() -> dict:
     from importlib.metadata import PackageNotFoundError, version
     out = {}
-    for p in ["torch", "transformers", "pandas", "numpy", "scikit-learn"]:
+    for p in ["torch", "transformers", "bitsandbytes", "accelerate", "pandas", "numpy", "scikit-learn"]:
         try:
             out[p] = version(p)
         except PackageNotFoundError:
@@ -81,6 +81,7 @@ def main(argv=None):
     ap.add_argument("--device", default=None, help="verilmezse cuda varsa cuda, yoksa cpu")
     ap.add_argument("--revision", default=None, help="model ağırlıklarını belirli bir Hugging Face commit'ine sabitler")
     ap.add_argument("--threads", type=int, default=None, help="CPU iş parçacığı sayısı (torch.set_num_threads)")
+    ap.add_argument("--quant", default=None, choices=["4bit"], help="bitsandbytes NF4 (ör. 7B modeli T4'e sığdırmak için)")
     ap.add_argument("--mock", action="store_true", help="MockLLM (yalnızca yazılım testi)")
     ap.add_argument("--local_hf_dir", default=None, help="test: dev metinleri yerel parquet klasöründen")
     a = ap.parse_args(argv)
@@ -109,7 +110,7 @@ def main(argv=None):
                "ml_tp_devA": ml_tp, "ml_fp_devA": ml_fp, "support_devA": support,
                "backend": MockLLM.name if a.mock else f"hf:{a.model}", "backend_is_mock": a.mock,
                "max_new_tokens": a.max_new_tokens, "do_sample": False, "labels": labels,
-               "dtype": a.dtype, "model_revision": a.revision,
+               "dtype": a.dtype, "model_revision": a.revision, "quantization": a.quant,
                "python": sys.version.split()[0], "platform": platform.platform(), "versions": package_versions()}
     cfg_path = os.path.join(a.out, "run_config.json")
     old = read_json(cfg_path) if os.path.exists(cfg_path) else None
@@ -139,7 +140,7 @@ def main(argv=None):
                 torch.set_num_threads(a.threads)
             from agent.hf_backend import HFChatBackend
             backend = HFChatBackend(a.model, max_new_tokens=a.max_new_tokens, device=a.device, dtype=a.dtype,
-                                    revision=a.revision)
+                                    revision=a.revision, quantization=a.quant)
         run_cfg["device"] = str(getattr(backend, "device", "n/a"))
         run_cfg["model_commit"] = getattr(backend, "commit", None)
         if old is not None:
