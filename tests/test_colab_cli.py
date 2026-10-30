@@ -12,6 +12,8 @@ from test_run_devA_pool import make      # noqa: E402
 
 def cli(root, hf, *args):
     env = dict(os.environ, HUMAID_ROOT=str(root), HUMAID_LOCAL_HF_DIR=str(hf))
+    for k in ("HUMAID_RESULTS_DIR", "HUMAID_RUNS_DIR"):     # env_local/kaggle_run ortamı testteki geçici köke sızmasın
+        env.pop(k, None)
     return subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "colab.py"), *args], capture_output=True, text=True, env=env)
 
 
