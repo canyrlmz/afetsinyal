@@ -1,0 +1,2 @@
+# Bulutta (Linux) çalışan betikler her zaman LF satır sonuyla kalmalı
+*.sh text eol=lf
