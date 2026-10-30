@@ -13,6 +13,8 @@
   (aktarım manifestosu), `scripts/env_local.ps1`, `scripts/env_cloud.sh`, `requirements-local.txt`,
   `requirements-gpu.txt`, `docs/baseline_v2.sha256`, `docs/CLOUD_GPU_PLAN.md`.
 - Testler: `tests/test_checkpoint.py` (8), `tests/test_manifest.py` (2). Toplam 151.
+- Kaggle: `scripts/kaggle_run.py` (paket bulma, kopyala + SHA-256 doğrula, önceki çıktıdan devam, check/smoke/full
+  modları, deney manifestosu) ve `kaggle/humaid_kaggle.ipynb`; `tests/test_kaggle_run.py` (3). Toplam 154.
 
 **Değişmedi**
 - Varsayılan davranış (`float16`, chunk 25, prompt/şema/kural varsayılanları); `diagnose_run*.py`.
