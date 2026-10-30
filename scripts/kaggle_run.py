@@ -101,6 +101,9 @@ def main(argv=None):
     ap.add_argument("--prompt", default="v0.4")
     ap.add_argument("--revision", default=None, help="model commit'i (full çalıştırmada önerilir)")
     ap.add_argument("--chunk", type=int, default=10)
+    ap.add_argument("--budget_max", type=float, default=None, help="R1 havuz bütçesi (verilmezse colab.py varsayılanı 0.20)")
+    ap.add_argument("--budgets", default=None, help="raporlanan bütçeler, ör. 0.01,0.02 (budget_max'ı aşmamalı)")
+    ap.add_argument("--include_r2", action="store_true", help="ML'in acil dediği dev-A mesajlarını da LLM'e doğrulat")
     ap.add_argument("--input_root", default="/kaggle/input")
     ap.add_argument("--work", default="/kaggle/working/HumAID")
     ap.add_argument("--hf_home", default="/tmp/hf_cache", help="model/veri önbelleği (çıktı klasörü dışında)")
@@ -139,6 +142,12 @@ def main(argv=None):
         args.append("--smoke")
     if a.revision:
         args += ["--revision", a.revision]
+    if a.budget_max is not None and a.mode == "full":
+        args += ["--budget_max", str(a.budget_max)]
+    if a.budgets and a.mode == "full":
+        args += ["--budgets", a.budgets]
+    if a.include_r2:
+        args.append("--include_r2")
     rc = sh(args, env)
     run_dir = os.path.join(runs, a.name)
     if os.path.isdir(run_dir):

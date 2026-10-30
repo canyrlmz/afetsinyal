@@ -31,3 +31,16 @@ def test_colab_run_diagnose_list(tmp_path):
     p3 = cli(root, hf, "run", "devA_mock", "--prompt", "v0.2", "--mock")    # aynı klasör, farklı yapılandırma
     assert p3.returncode != 0
     assert cli(root, hf, "diagnose", "yok_boyle_bir_deney").returncode != 0
+
+
+def test_colab_run_r2_small_budget_with_custom_budgets(tmp_path):
+    res, hf, _, _ = make(tmp_path)
+    root = tmp_path / "drive"; root.mkdir(); shutil.move(str(res), root / "results_baseline_v2")
+    p = cli(root, hf, "run", "r2", "--prompt", "v0.4", "--mock", "--include_r2", "--budget_max", "0.05",
+            "--budgets", "0.02,0.05")
+    assert p.returncode == 0, p.stdout[-1500:] + p.stderr[-1500:]
+    run = root / "agent_runs" / "r2"
+    s = json.load(open(run / "summary.json", encoding="utf-8"))
+    cfg = json.load(open(run / "run_config.json", encoding="utf-8"))
+    assert cfg["r2_size"] > 0 and s["R2"]["n"] == cfg["r2_size"] and cfg["pool_size"] == round(200 * 0.05)
+    assert len(os.listdir(run / "diagnosis")) == 1                         # tanı da aynı bütçelerle çalıştı

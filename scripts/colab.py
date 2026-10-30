@@ -62,6 +62,8 @@ def diagnose(a):
     args = [sys.executable, os.path.join(HERE, "diagnose_run.py"), "--run_dir", run_dir]
     if all(os.path.exists(os.path.join(RESULTS, f)) for f in NEEDED):
         args += ["--results_dir", RESULTS]
+        if getattr(a, "budgets", None):
+            args += ["--budgets", a.budgets]
         if LOCAL_HF:
             args += ["--local_hf_dir", LOCAL_HF]
     return sh(args)
@@ -78,7 +80,7 @@ def run(a):
     for flag in ["rule", "schema"]:
         if getattr(a, flag):
             args += [f"--{flag}", getattr(a, flag)]
-    for flag in ["dtype", "device", "revision", "threads", "chunk"]:
+    for flag in ["dtype", "device", "revision", "threads", "chunk", "budgets"]:
         if getattr(a, flag) is not None:
             args += [f"--{flag}", str(getattr(a, flag))]
     if a.include_r2:
@@ -111,7 +113,7 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("check").set_defaults(fn=check)
     sp.add_parser("list").set_defaults(fn=list_runs)
-    d = sp.add_parser("diagnose"); d.add_argument("name"); d.set_defaults(fn=diagnose)
+    d = sp.add_parser("diagnose"); d.add_argument("name"); d.add_argument("--budgets", default=None); d.set_defaults(fn=diagnose)
     r = sp.add_parser("run"); r.add_argument("name"); r.add_argument("--prompt", default="v0.4")
     r.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct"); r.add_argument("--budget_max", type=float, default=0.20)
     r.add_argument("--rule", default=None); r.add_argument("--schema", default=None)
@@ -119,6 +121,7 @@ def main():
     r.add_argument("--dtype", default=None, choices=["float16", "bfloat16", "float32"]); r.add_argument("--device", default=None)
     r.add_argument("--revision", default=None, help="model commit'i (sabitlemek için)")
     r.add_argument("--threads", type=int, default=None); r.add_argument("--chunk", type=int, default=None)
+    r.add_argument("--budgets", default=None, help="raporlanan bütçeler (budget_max'ı aşmamalı), ör. 0.01,0.02")
     r.add_argument("--mock", action="store_true", help="MockLLM (yalnızca yazılım testi; gerçek sonuç değildir)")
     r.set_defaults(fn=run)
     a = ap.parse_args()

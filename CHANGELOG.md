@@ -1,5 +1,10 @@
 # Değişiklik günlüğü
 
+## 0.3.2 — 2026-10-30
+- `colab.py run/diagnose` ve `kaggle_run.py`: `--budgets` (raporlanan bütçeler), `kaggle_run.py`: `--budget_max`,
+  `--include_r2` (ML'in acil dediği dev-A mesajlarını LLM'e doğrulatma kolu). Test: R2 + küçük bütçe (toplam 155).
+- `scripts/analyze_run.py`, `docs/ANALYSIS_v0.4.md`: v0.4 dev-A hata analizi.
+
 ## 0.3.1 — 2026-10-30 (yerel çalışma alanı + bulut GPU hazırlığı; gerçek model çalıştırılmadı)
 **Eklendi**
 - `agent/checkpoint.py`: atomik yazma (geçici dosya → fsync → os.replace, Windows kilidinde yeniden deneme),
