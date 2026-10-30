@@ -24,8 +24,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 ROOT = os.environ.get("HUMAID_ROOT", os.path.dirname(PROJECT))
-RESULTS = os.path.join(ROOT, "results_baseline_v2")
-RUNS = os.path.join(ROOT, "agent_runs")
+# Yerel/bulut düzeni farklıysa (ör. D:/HumAID/results/baseline_v2, D:/HumAID/experiments) ortam değişkeniyle verilir.
+RESULTS = os.environ.get("HUMAID_RESULTS_DIR", os.path.join(ROOT, "results_baseline_v2"))
+RUNS = os.environ.get("HUMAID_RUNS_DIR", os.path.join(ROOT, "agent_runs"))
 NEEDED = ["dev_predictions.csv", "dev_decision_scores.csv", "dev_split_A_B.csv"]
 
 
@@ -77,6 +78,9 @@ def run(a):
     for flag in ["rule", "schema"]:
         if getattr(a, flag):
             args += [f"--{flag}", getattr(a, flag)]
+    for flag in ["dtype", "device", "revision", "threads", "chunk"]:
+        if getattr(a, flag) is not None:
+            args += [f"--{flag}", str(getattr(a, flag))]
     if a.include_r2:
         args.append("--include_r2")
     if a.mock:
@@ -95,7 +99,8 @@ def list_runs(_):
     for n in sorted(os.listdir(RUNS)):
         p = os.path.join(RUNS, n, "run_config.json")
         if os.path.exists(p):
-            c = json.load(open(p))
+            with open(p, encoding="utf-8") as f:
+                c = json.load(f)
             print(f"{n:28s} prompt={c.get('prompt_version')} rule={c.get('rule')} schema={c.get('schema_mode', 'strict')} "
                   f"havuz={c.get('pool_size')} model={c.get('backend')}")
     return 0
@@ -111,6 +116,9 @@ def main():
     r.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct"); r.add_argument("--budget_max", type=float, default=0.20)
     r.add_argument("--rule", default=None); r.add_argument("--schema", default=None)
     r.add_argument("--include_r2", action="store_true"); r.add_argument("--smoke", action="store_true")
+    r.add_argument("--dtype", default=None, choices=["float16", "bfloat16", "float32"]); r.add_argument("--device", default=None)
+    r.add_argument("--revision", default=None, help="model commit'i (sabitlemek için)")
+    r.add_argument("--threads", type=int, default=None); r.add_argument("--chunk", type=int, default=None)
     r.add_argument("--mock", action="store_true", help="MockLLM (yalnızca yazılım testi; gerçek sonuç değildir)")
     r.set_defaults(fn=run)
     a = ap.parse_args()

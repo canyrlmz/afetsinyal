@@ -1,5 +1,22 @@
 # Değişiklik günlüğü
 
+## 0.3.1 — 2026-10-30 (yerel çalışma alanı + bulut GPU hazırlığı; gerçek model çalıştırılmadı)
+**Eklendi**
+- `agent/checkpoint.py`: atomik yazma (geçici dosya → fsync → os.replace, Windows kilidinde yeniden deneme),
+  `records.csv` için bayt koruyan ekleme, yarım satır/yinelenen kimlik/sütun uyumsuzluğu denetimi, `progress.json`.
+- `run_devA_pool`: kayıtlar model yüklenmeden doğrulanır; havuz dışı kimlik reddi; `--dtype --device --revision
+  --threads`; `run_config.json`'a dtype, cihaz, model commit'i, paket sürümleri, başlama/devam zamanları; tüm çıktı
+  dosyaları atomik. Eski yapılandırmalar (yeni alanlar olmadan) geriye dönük uyumlu.
+- `hf_backend`: `revision` parametresi ve yüklenen ağırlıkların `commit` bilgisi.
+- `colab.py`: `HUMAID_RESULTS_DIR` / `HUMAID_RUNS_DIR` ile yol değiştirme; yeni bayrakların aktarımı; UTF-8 okuma.
+- `scripts/check_data.py` (baseline SHA-256 + dev-A metin SHA-1 doğrulaması), `scripts/manifest.py`
+  (aktarım manifestosu), `scripts/env_local.ps1`, `scripts/env_cloud.sh`, `requirements-local.txt`,
+  `requirements-gpu.txt`, `docs/baseline_v2.sha256`, `docs/CLOUD_GPU_PLAN.md`.
+- Testler: `tests/test_checkpoint.py` (8), `tests/test_manifest.py` (2). Toplam 151.
+
+**Değişmedi**
+- Varsayılan davranış (`float16`, chunk 25, prompt/şema/kural varsayılanları); `diagnose_run*.py`.
+
 ## 0.3.0 — 2026-10-30
 **Sorun:** v0.3 dev-A deneyinde 780 yönlendirilen mesajda eklenen TP = 0 ve eklenen FP = 0.
 

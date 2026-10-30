@@ -20,17 +20,21 @@ class HFChatBackend(LLMBackend):
     is_mock = False
 
     def __init__(self, model_id: str = "Qwen/Qwen2.5-1.5B-Instruct", max_new_tokens: int = 160,
-                 tokenizer=None, model=None, device: Optional[str] = None, dtype: str = "float16"):
+                 tokenizer=None, model=None, device: Optional[str] = None, dtype: str = "float16",
+                 revision: Optional[str] = None):
         self.model_id, self.max_new_tokens = model_id, max_new_tokens
         self.name = f"hf:{model_id}"
         if tokenizer is None or model is None:
             import torch
             from transformers import AutoModelForCausalLM, AutoTokenizer
             device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-            tokenizer = AutoTokenizer.from_pretrained(model_id)
-            model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=getattr(torch, dtype)).to(device)
+            tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision)
+            model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=getattr(torch, dtype),
+                                                         revision=revision).to(device)
             model.eval()
         self.tok, self.model = tokenizer, model
+        # Gerçekte yüklenen ağırlıkların HF commit'i (çalıştırma yapılandırmasına yazılır; devamda karşılaştırılır).
+        self.commit = getattr(getattr(model, "config", None), "_commit_hash", None) or revision
         self.device = device or getattr(model, "device", "cpu")
 
     def generate(self, prompt: str, message_id: str, message_text: str) -> LLMResponse:
