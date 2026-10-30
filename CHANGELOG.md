@@ -1,5 +1,12 @@
 # Değişiklik günlüğü
 
+## 0.5.0 — 2026-10-30 (tez demosu)
+- `scripts/train_baseline_model.py`: baseline v2 modelini yeniden eğitir; dev tahminleri birebir değilse kaydetmez
+  (7.793/7.793 aynı, skor farkı ≤ 4,4e-16). Model `D:/HumAID/models/baseline_v2/` (git dışı) + `model_info.json`.
+- `demo/`: Streamlit tez demosu (tek mesaj, toplu deneme, araştırma bulguları), SHA-256 doğrulamalı model yükleme,
+  `run_demo.ps1`, `DEMO.md`; `requirements-demo.txt`. `docs/ANALYSIS_7B.md`.
+- `tests/test_demo_predictor.py` (2). Toplam 162.
+
 ## 0.4.1 — 2026-10-30
 - 4bit (bitsandbytes NF4) yükleme: `HFChatBackend(quantization="4bit")`, `--quant 4bit` (run_devA_pool, colab.py,
   kaggle_run.py); `kaggle_run.py --model`. `run_config.json`'a `quantization`, bitsandbytes/accelerate sürümleri.

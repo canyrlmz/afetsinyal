@@ -1,0 +1,2 @@
+# Tez demosu (yerel). Yalnızca CPU; GPU ve model indirmesi gerekmez.
+streamlit==1.66.1
