@@ -37,9 +37,9 @@ def stop(msg: str):
     sys.exit(2)
 
 
-def sh(args, env=None) -> int:
+def sh(args, env=None, cwd=None) -> int:
     print("$", " ".join(args), flush=True)
-    return subprocess.run(args, env=env).returncode
+    return subprocess.run(args, env=env, cwd=cwd).returncode
 
 
 def find_bundle(input_root: str) -> str:
@@ -128,8 +128,9 @@ def main(argv=None):
         stop("paket kurulumu başarısız (Kaggle'da Settings → Internet açık mı?)")
     if sh([sys.executable, os.path.join(project, "scripts", "check_data.py"), "--results_dir", results], env) != 0:
         stop("veri kontrolü başarısız")
-    if not a.skip_tests and sh([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                                os.path.join(project, "tests")], env) != 0:
+    # cwd ve rootdir proje klasörü: Windows'ta farklı sürücüden çağrıldığında pytest'in sürücü kökünü taraması önlenir.
+    if not a.skip_tests and sh([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", project,
+                                os.path.join(project, "tests")], env, cwd=project) != 0:
         stop("testler başarısız")
     if a.mode == "check":
         print("\n✅ Kontrol tamam (model çalıştırılmadı).")
