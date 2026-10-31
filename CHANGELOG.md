@@ -1,5 +1,17 @@
 # Değişiklik günlüğü
 
+## 0.6.1 — 2026-10-31 (çeviri düzeltmeleri)
+Tam çeviri v1 (`experiments/mt_tr_full`, 61.324 satır) bulguları: satırların ~%6'sında hashtag/başlık kaynaklı
+"Hurricane"/"Flood" çevrilmeden kaldı; tamamı büyük harfli 22 tweet tekrar döngüsüne girdi.
+- `mt_prep`: kelimelerin train'deki küçük harf oranı (≥ 0,15 → yaygın kelime; özel isimler ≤ 0,07). Hashtag'den çıkan
+  ve Başlık Biçimli tweet'lerdeki yaygın kelimeler küçük harfe; 3+ kelimelik BÜYÜK HARF dizileri normal yazıma;
+  "Hurricane/Cyclone/Typhoon/Tropical Storm + İsim" küçük harfe; `has_word_loop`.
+- `translate_dataset`: `--no_repeat_ngram 4` (varsayılan); kaynakta olmayan tek kelime döngüsünde yalnızca o metin
+  2-gram engeliyle yeniden çevrilir (`mt_retry` sütunu).
+- v1'in 62 sorunlu satırında (yerel CPU): İngilizce kalıntı 40 → 2, tekrar döngüsü 22 → 6 (kalanların çoğu kaynakta
+  da tekrar: "Ha Ha Ha", "Please Please Please"). Karşılaştırma: `results/translation_pilot/compare_full_v1_v2_fixrows.csv`.
+- Testler: `test_mt_prep.py` 3 → 8. Toplam 171.
+
 ## 0.6.0 — 2026-10-30 (Türkçe çeviri hattı)
 - `agent/mt_prep.py`: çeviri öncesi temizlik (RT/URL/kullanıcı adı, bozuk emoji kalıntıları, hashtag bölme —
   CamelCase + train metninden unigram Viterbi, "relief" → "aid" sözlüğü). Pilot (50 tweet): TR çıktıda hashtag 61 → 0,

@@ -45,6 +45,8 @@ def main(argv=None):
     ap.add_argument("--chunk", type=int, default=512, help="kaç benzersiz metinde bir diske yazılır")
     ap.add_argument("--beams", type=int, default=4)
     ap.add_argument("--max_new_tokens", type=int, default=256)
+    ap.add_argument("--no_repeat_ngram", type=int, default=4,
+                    help="aynı n-gram çıktıda iki kez üretilmez (v1: büyük harfli tweet'lerde tekrar döngüsü); 0 = kapalı")
     ap.add_argument("--device", default=None)
     ap.add_argument("--fp16", action="store_true", help="yalnızca CUDA")
     ap.add_argument("--local_hf_dir", default=None)
@@ -65,7 +67,7 @@ def main(argv=None):
     prep_hash = hashlib.sha256(inspect.getsource(mt_prep).encode("utf-8")).hexdigest()[:16]
     cfg = {"mt_model": MT_MODEL, "mt_revision": revision, "prep_sha": prep_hash, "splits": a.splits,
            "ids_csv": os.path.basename(a.ids_csv) if a.ids_csv else None, "n_rows": int(len(df)),
-           "beams": a.beams, "max_new_tokens": a.max_new_tokens, "fp16": bool(a.fp16 and device == "cuda"),
+           "beams": a.beams, "max_new_tokens": a.max_new_tokens, "no_repeat_ngram": a.no_repeat_ngram, "fp16": bool(a.fp16 and device == "cuda"),
            "device": device, "segmenter_vocab": len(seg.counts)}
     os.makedirs(a.out, exist_ok=True)
     cfg_path = os.path.join(a.out, "run_config.json")
@@ -94,6 +96,7 @@ def main(argv=None):
     if cfg["fp16"]:
         model = model.half()
     t0 = time.time()
+    retried = set()
     for c in range(0, max(len(uniq), 1), a.chunk):
         part = uniq[c:c + a.chunk]
         # Uzunluğa göre sıralı yığınlar: dolgu (padding) azalır, GPU'da belirgin hızlanma.
@@ -103,19 +106,31 @@ def main(argv=None):
             if nonempty:
                 enc = tok(nonempty, return_tensors="pt", padding=True, truncation=True, max_length=256).to(device)
                 with torch.no_grad():
-                    gen = model.generate(**enc, num_beams=a.beams, max_new_tokens=a.max_new_tokens)
-                cache.update(zip(nonempty, tok.batch_decode(gen, skip_special_tokens=True)))
+                    gen = model.generate(**enc, num_beams=a.beams, max_new_tokens=a.max_new_tokens,
+                                         no_repeat_ngram_size=a.no_repeat_ngram)
+                out = dict(zip(nonempty, tok.batch_decode(gen, skip_special_tokens=True)))
+                # Kaynakta olmayan tek kelime döngüsü ("önce önce önce önce") → yalnızca o metin, 2-gram engeliyle yeniden.
+                loops = [t for t in nonempty if mt_prep.has_word_loop(out[t]) and not mt_prep.has_word_loop(t, 3)]
+                if loops:
+                    enc = tok(loops, return_tensors="pt", padding=True, truncation=True, max_length=256).to(device)
+                    with torch.no_grad():
+                        gen = model.generate(**enc, num_beams=a.beams, max_new_tokens=a.max_new_tokens,
+                                             no_repeat_ngram_size=2)
+                    out.update(zip(loops, tok.batch_decode(gen, skip_special_tokens=True)))
+                    retried.update(loops)
+                cache.update(out)
             cache.update({t: "" for t in batch if not t})
         ready = todo[todo.en_clean.isin(cache) & ~todo.id.isin(done)]
         if len(ready):
-            rows = ready[["id", "split", "class_label", "en_clean"]].assign(tr=ready.en_clean.map(cache))
+            rows = ready[["id", "split", "class_label", "en_clean"]].assign(
+                tr=ready.en_clean.map(cache), mt_retry=ready.en_clean.isin(retried).astype(int))
             n_done = append_records(rec_path, rows)
             done |= set(ready.id)
             write_progress(a.out, n_done, len(df), t0)
         el = time.time() - t0
         k = min(c + a.chunk, len(uniq))
         print(f"  {k}/{len(uniq)} benzersiz ({el:.0f} s, kalan ~{el / max(k, 1) * (len(uniq) - k) / 60:.0f} dk)", flush=True)
-    print(f"bitti: {len(done)}/{len(df)} satır, {time.time() - t0:.0f} s")
+    print(f"bitti: {len(done)}/{len(df)} satır, {time.time() - t0:.0f} s, döngü nedeniyle yeniden çevrilen {len(retried)}")
 
 
 if __name__ == "__main__":
