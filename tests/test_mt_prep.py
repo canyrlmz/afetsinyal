@@ -25,7 +25,7 @@ def test_hashtag_camelcase_and_segmentation():
     assert split_hashtag("kerala", seg) == "kerala"                    # bilinen tek kelime bölünmez
     assert clean_for_mt("Need help #earthquakerelief #SOS", seg) == "Need help earthquake aid SOS"
     assert clean_for_mt("thanks from#Italy #", seg) == "Thanks from italy"     # bu derlemde "italy" hep küçük yazılmış
-    assert clean_for_mt("Relief camps open", seg) == "aid camps open"
+    assert clean_for_mt("Relief camps open", seg) == "Aid camps open"
 
 
 CASED = ["Floods hit Kerala and the flood relief camp is full", "a big flood in Kerala today", "pray for Kerala",
@@ -58,9 +58,17 @@ def test_title_case_headline_common_words_lowercased():
 
 
 def test_disaster_type_before_name_lowercased():
-    assert clean_for_mt("Hurricane Harvey Damage report") == "hurricane Harvey Damage report"
-    assert clean_for_mt("Cyclone Idai and Tropical Storm Imelda") == "cyclone Idai and tropical storm Imelda"
+    assert clean_for_mt("Hurricane Harvey Damage report") == "Harvey hurricane Damage report"
+    assert clean_for_mt("Cyclone Idai and Tropical Storm Imelda") == "Idai cyclone and Imelda tropical storm"
     assert clean_for_mt("The Hurricane is near") == "The Hurricane is near"
+    assert clean_for_mt("Pray #HurricaneHarvey", Segmenter(CASED)) == "Pray Harvey hurricane"
+    seg = Segmenter(CASED + ["the hurricane season starts", "a long season"] * 3)
+    assert clean_for_mt("the Hurricane Season starts", seg) == "The Hurricane Season starts"     # yaygın kelime: sıra korunur
+
+
+def test_mention_runs_collapsed_and_leading_hashtag_capitalized():
+    assert clean_for_mt("@a @b, @c Please help @d") == "@user Please help @user"
+    assert clean_for_mt("#earthquakerelief needed", Segmenter(CORPUS)) == "Earthquake aid needed"
 
 
 def test_has_word_loop():

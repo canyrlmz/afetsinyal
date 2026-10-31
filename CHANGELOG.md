@@ -1,5 +1,14 @@
 # Değişiklik günlüğü
 
+## 0.6.2 — 2026-10-31 (çeviri v2 gerilemelerinin düzeltilmesi)
+Tam çeviri v2 (`experiments/mt_tr_full_v2`): İngilizce kalıntı %7,8 → %1,3, kaynakta olmayan döngü 17 → 0; ancak
+"X Kasırgası" 13.535 → 226 ("kasırga X" sırası), "@kullanıcı/#user" bozulması 13 → 617, küçük harfle başlayan 642 → 2.227.
+- `mt_prep`: "Hurricane/Cyclone/Typhoon/Tropical Storm + İsim" → "İsim hurricane" (yerel deneme: tek tutarlı biçim;
+  yaygın kelimeyse sıra korunur); art arda @user'lar teke indirilir; baş harf büyütme en sona alındı.
+- 149 satırlık doğrulama örneklemi (rastgele 60 + sorunlu 89), v1 / v2 / v3: İngilizce kalıntı 32 / 7 / 4,
+  "X Kasırgası" 56 / 42 / 54, "kasırga X" 3 / 27 / 5, @user bozulması 1 / 28 / 3, döngü 27 / 0 / 0.
+  `results/translation_pilot/compare_v1_v2_v3_sample149.csv`. Testler: 172.
+
 ## 0.6.1 — 2026-10-31 (çeviri düzeltmeleri)
 Tam çeviri v1 (`experiments/mt_tr_full`, 61.324 satır) bulguları: satırların ~%6'sında hashtag/başlık kaynaklı
 "Hurricane"/"Flood" çevrilmeden kaldı; tamamı büyük harfli 22 tweet tekrar döngüsüne girdi.

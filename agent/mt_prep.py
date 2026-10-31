@@ -29,10 +29,12 @@ _CASED_WORD = re.compile(r"(?<![.!?]\s)(?<!^)\b[A-Za-z]+\b")
 _CAPS_RUN = re.compile(r"\b[A-Z][A-Z']*\b(?:[\s,.!?;:\d-]+\b[A-Z][A-Z']*\b){2,}")
 COMMON_LOWER_RATIO = 0.15
 # Afet bağlamında yanlış çevrilen terimler (pilot: "relief" → "kabartma/rahatlama"); çeviri öncesi eş anlamlıyla değiştirilir.
-GLOSSARY = [(re.compile(r"\breliefs?\b", re.I), "aid"),
-            # "Hurricane Harvey Damage…" → model "Hurricane"ı özel ismin parçası sayıp çevirmiyor; "hurricane Harvey" → "Harvey kasırgası"
-            (re.compile(r"\b(?:Hurricane|HURRICANE|Cyclone|CYCLONE|Typhoon|TYPHOON|Tropical Storm)\b(?= [A-Z])"),
-             lambda m: m.group(0).lower())]
+GLOSSARY = [(re.compile(r"\breliefs?\b", re.I), "aid")]
+# "Hurricane Harvey" → "Harvey hurricane". Yerel deneme (6 bağlam × 4 yazım): yalnızca "Harvey hurricane" her bağlamda
+# "Harvey kasırgası" verdi; "Hurricane Harvey" başlıklarda çevrilmeden kaldı, "hurricane Harvey" ise (v2 tam çeviri,
+# 0.6.1) "kasırga Harvey" sırasına kaydı (13.535 "X Kasırgası" → 226).
+_STORM_NAME = re.compile(r"\b((?i:hurricane|cyclone|typhoon|tropical storm|super typhoon))\s+([A-Z][a-z]+)\b")
+_MENTION_RUN = re.compile(r"@user(?:[\s,]*@user)+")
 
 
 class Segmenter:
@@ -135,19 +137,24 @@ def clean_for_mt(s: str, seg: Segmenter | None = None) -> str:
     s = re.sub(r"^\s*RT\s+@\w+\s*:?\s*", "", s)
     s = re.sub(r"https?://\S+|\bhttp\S*", "", s)
     s = re.sub(r"@\w+", "@user", s)
+    # Art arda kullanıcı adları teke indirilir (v2: tekrar engeli "@user @user…" dizisini "@kullanıcı #user" diye bozdu).
+    s = _MENTION_RUN.sub("@user", s)
     s = s.replace("&amp;", "&").replace("&gt;", ">").replace("&lt;", "<")
     s = _GARBLED.sub(" ", s)
     s = _INVISIBLE.sub("", s)
     s = _drop_symbols(s)
     s = _CAPS_RUN.sub(lambda m: _decap_run(m, seg), s)
     s = _decase_title(s, seg)
-    s = re.sub(r"^[a-z]", lambda m: m.group(0).upper(), s.lstrip())
     s = re.sub(r"(?<=\w)#(?=\w)", " #", s)                  # "from#Italy" → "from #Italy"
     s = _HASHTAG.sub(lambda m: split_hashtag(m.group(1), seg), s)
     s = re.sub(r"(?<!\w)#(?!\w)", " ", s)                    # tek başına kalan "#"
     for pat, rep in GLOSSARY:
         s = pat.sub(rep, s)
-    return re.sub(r"\s+", " ", s).strip()
+    s = _STORM_NAME.sub(lambda m: m.group(0) if seg is not None and seg.is_common(m.group(2))
+                        else f"{m.group(2)} {m.group(1).lower()}", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    # Baş harf en sonda: tweet başındaki hashtag'den gelen küçük harfli kelime de büyütülür.
+    return re.sub(r"^[a-z]", lambda m: m.group(0).upper(), s)
 
 
 def has_word_loop(s: str, n: int = 4) -> bool:
