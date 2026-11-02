@@ -1,4 +1,6 @@
 """Vatandaş ekranı: yardım mesajı yaz → konumu ve ihtiyacı kontrol et (haritada işaretle) → gönder (takip kodu)."""
+import time
+
 import streamlit as st
 
 from common import get_geocoder, get_store, get_tr_predictor
@@ -27,6 +29,28 @@ def reset():
         ss.pop(k, None)
     ss.step = "yaz"
     ss.pick_ver += 1
+
+
+def message_thread(t):
+    """Koordinasyon merkeziyle yazışma (takip koduyla açılır)."""
+    store = get_store()
+    store.mark_read(t.id, "merkez")
+    msgs = store.messages(t.id)
+    st.markdown("##### :material/forum: Koordinasyon merkezi ile yazışma")
+    if not msgs:
+        st.caption("Henüz mesaj yok. Ekipler size buradan soru sorabilir; ek bilgi vermek isterseniz yazabilirsiniz.")
+    for m in msgs:
+        merkez = m.yon == "merkez"
+        with st.chat_message("assistant" if merkez else "user",
+                             avatar=":material/support_agent:" if merkez else ":material/person:"):
+            st.markdown(m.metin)
+            st.caption(("Koordinasyon merkezi" if merkez else "Siz") + " · "
+                       + time.strftime("%d.%m %H:%M", time.localtime(m.zaman)))
+    with st.form(f"yanit_{t.id}", clear_on_submit=True, border=False):
+        text = st.text_input("Yanıtınız", placeholder="Ör. Bina no 9, 3. kat. 2 kişi var.")
+        if st.form_submit_button("Gönder", icon=":material/send:") and text.strip():
+            store.send_message(t.id, "vatandas", text)
+            st.rerun()
 
 
 def run_analysis(address=None):
@@ -66,6 +90,10 @@ if ss.step == "yaz":
             else:
                 st.markdown(f"### Durum: {t.durum}")
                 st.markdown(f"Yönlendirilen birim: **{t.birim}**  \nKonum: {t.adres or 'belirtilmedi'}")
+                if t.kaynak == "sms" or t.cihaz:          # yazışma yalnızca talebi gönderen cihazda (API ile aynı)
+                    st.caption("Koordinasyon merkeziyle yazışma, talebi gönderdiğiniz uygulamada görünür.")
+                else:
+                    message_thread(t)
 
 # ---- 2. kontrol ------------------------------------------------------------------------------------------------------
 elif ss.step == "onay":

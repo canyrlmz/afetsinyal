@@ -238,3 +238,104 @@ def test_token_expiry():
     assert read_token(tok, SECRET, now=1059) == "yonetici" and read_token(tok, SECRET, now=1061) is None
     payload, sig = tok.split(".")
     assert read_token(payload + "x." + sig, SECRET, now=1000) is None                # yük değiştirilmiş
+
+
+def test_chat_between_coordinator_and_sender(ctx):
+    client, core = ctx
+    dev = {"X-Cihaz-Kimligi": "ab" * 16}
+    body = {"mesaj": "Antakya'da enkaz altında 3 kişi var, ses geliyor"}
+    kod = client.post("/api/v1/talepler", json=body, headers=dev).json()["kod"]
+    h = login(client)
+    r = client.post(f"/api/v1/yonetici/talepler/{kod}/mesajlar", json={"metin": "Ekip yönlendirildi, bina no?"},
+                    headers=h)
+    assert r.status_code == 201 and r.json()[0]["yon"] == "merkez"
+    d = client.get(f"/api/v1/talepler/{kod}", headers=dev).json()
+    assert [m["metin"] for m in d["mesajlar"]] == ["Ekip yönlendirildi, bina no?"]
+    assert client.get(f"/api/v1/talepler/{kod}").json()["mesajlar"] == []      # başka cihaz yazışmayı görmez
+    assert client.post(f"/api/v1/talepler/{kod}/mesajlar", json={"metin": "x"}).status_code == 403
+    r = client.post(f"/api/v1/talepler/{kod}/mesajlar", json={"metin": "Bina no 9"}, headers=dev)
+    assert r.status_code == 201 and [m["yon"] for m in r.json()["mesajlar"]] == ["merkez", "vatandas"]
+    t = core.store.by_code(kod)
+    assert core.store.unread() == {t.id: 1}
+    client.get(f"/api/v1/yonetici/talepler/{kod}/mesajlar", headers=h)
+    assert core.store.unread() == {}
+    assert client.post(f"/api/v1/yonetici/talepler/{kod}/mesajlar", json={"metin": "x"}).status_code == 401
+
+
+def test_status_patch_sends_automatic_notice(ctx):
+    client, _ = ctx
+    dev = {"X-Cihaz-Kimligi": "cd" * 16}
+    kod = client.post("/api/v1/talepler", json={"mesaj": "Antakya'da enkaz altında 3 kişi var, ses geliyor"},
+                      headers=dev).json()["kod"]
+    r = client.patch(f"/api/v1/yonetici/talepler/{kod}", json={"durum": "Ekip yolda"}, headers=login(client))
+    assert r.status_code == 200
+    [m] = client.get(f"/api/v1/talepler/{kod}", headers=dev).json()["mesajlar"]
+    assert m["yon"] == "merkez" and m["metin"].startswith("Ekip yola çıktı")
+
+
+def test_sos_without_location_and_phone(ctx):
+    client, core = ctx
+    dev = {"X-Cihaz-Kimligi": "ef" * 16}
+    body = {"mesaj": "Acil yardım gerekiyor", "sos": True, "telefon": "0 (555) 123-45-67"}
+    r = client.post("/api/v1/talepler", json=body, headers=dev)                # konum yok: SOS yine kaydedilir
+    assert r.status_code == 201
+    t = core.store.by_code(r.json()["kod"])
+    assert t.sos and t.oncelik == "Kritik" and t.ihtiyaclar[0] == "Kurtarma" and t.mesaj.startswith("SOS")
+    assert t.telefon == "05551234567"
+    again = client.post("/api/v1/talepler", json=body, headers=dev).json()       # aynı telefon tekrar basınca
+    assert again["kod"] == t.kod and not again["yeni"]
+    other = client.post("/api/v1/talepler", json=body, headers={"X-Cihaz-Kimligi": "ab" * 16}).json()
+    assert other["kod"] != t.kod                                                 # başka kişinin SOS'u ayrı
+    admin = client.get("/api/v1/yonetici/talepler", headers=login(client)).json()
+    row = next(x for x in admin if x["kod"] == t.kod)
+    assert row["sos"] and row["telefon"] == "05551234567"
+    assert client.get(f"/api/v1/talepler/{t.kod}", headers=dev).json()["telefon_var"]
+    assert client.delete(f"/api/v1/talepler/{t.kod}/telefon").status_code == 403    # başka cihaz silemez
+    d = client.delete(f"/api/v1/talepler/{t.kod}/telefon", headers=dev).json()
+    assert not d["telefon_var"] and core.store.by_code(t.kod).telefon == ""
+    bad = client.post("/api/v1/talepler", json={**body, "telefon": "12ab"}, headers=dev)
+    assert bad.status_code == 422
+    plain = {"mesaj": "enkaz altındayız lütfen yardım edin"}                    # SOS değilse konum hâlâ gerekli
+    assert client.post("/api/v1/talepler", json=plain, headers=dev).status_code == 422
+
+
+def test_voice_message_and_language(ctx):
+    import base64
+    client, core = ctx
+    dev = {"X-Cihaz-Kimligi": "aa" * 16}
+    audio = base64.b64encode(b"\0" * 5000).decode()
+    body = {"mesaj": "Sesli mesaj gönderildi, lütfen dinleyin", "ses": audio, "ses_turu": "m4a", "dil": "ar"}
+    r = client.post("/api/v1/talepler", json=body, headers=dev)                  # konumsuz: ses varsa kabul
+    assert r.status_code == 201
+    t = core.store.by_code(r.json()["kod"])
+    assert t.ses == f"{t.kod}.m4a" and t.dil == "ar" and t.oncelik == "Yüksek"     # görevli dinlesin, bekletmesin
+    assert "yardim_talebi_degil" not in t.supheli and "anlamsiz_metin" not in t.supheli   # içerik seste
+    again = client.post("/api/v1/talepler", json=body, headers=dev).json()
+    assert again["kod"] != t.kod                                                 # sesli mesajlar birleşmez
+    h = login(client)
+    f = client.get(f"/api/v1/yonetici/talepler/{t.kod}/ses", headers=h)
+    assert f.status_code == 200 and f.headers["content-type"] == "audio/mp4" and len(f.content) == 5000
+    assert client.get(f"/api/v1/yonetici/talepler/{t.kod}/ses").status_code == 401
+    client.patch(f"/api/v1/yonetici/talepler/{t.kod}", json={"durum": "Ekip yolda"}, headers=h)
+    [m] = client.get(f"/api/v1/talepler/{t.kod}", headers=dev).json()["mesajlar"]
+    assert m["metin"].startswith("الفريق")                                       # otomatik bilgi gönderenin dilinde
+    assert client.post("/api/v1/talepler", json={**body, "ses": "!!"}, headers=dev).status_code == 422
+    short = base64.b64encode(b"\0" * 10).decode()
+    assert client.post("/api/v1/talepler", json={**body, "ses": short}, headers=dev).status_code == 422
+    core.store.clear()
+    assert not os.path.exists(core.store.voice_path(t))                          # silinen talebin sesi de gider
+
+
+def test_batch_status_counts_as_one_request(ctx):
+    client, core = ctx
+    dev = {"X-Cihaz-Kimligi": "bb" * 16}
+    kodlar = [client.post("/api/v1/talepler", json={"mesaj": f"Antakya'da enkaz altında {i} kişi var, ses geliyor"},
+                          headers=dev).json()["kod"] for i in range(3)]
+    for _ in range(35):                                    # tek tek sorgu sınırı 30/dk; toplu sorgu her seferinde 1
+        r = client.post("/api/v1/talepler/durumlar", json={"kodlar": kodlar + ["TR-YOK999"]}, headers=dev)
+        if r.status_code == 429:
+            break
+    assert set(r.json()) == set(kodlar) if r.status_code == 200 else r.status_code == 429
+    core.limiter = RateLimiter()
+    d = client.post("/api/v1/talepler/durumlar", json={"kodlar": kodlar}, headers=dev).json()
+    assert set(d) == set(kodlar) and all("mesajlar" in v for v in d.values())

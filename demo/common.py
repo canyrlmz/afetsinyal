@@ -60,6 +60,10 @@ def get_tr_predictor():
     return _tr_model
 
 
+def tr_ready() -> bool:
+    return _tr_model is not None
+
+
 @st.cache_resource(show_spinner=False)
 def warm_up():
     """Sunucu açılınca Türkçe modeli arka planda yükler; ilk kullanıcı beklemesin."""
@@ -82,6 +86,28 @@ def get_throttle():
 def get_store():
     from store import Store
     return Store()
+
+
+@st.cache_resource(show_spinner=False)
+def alarm_wav() -> bytes:
+    """Koordinasyon merkezindeki sesli uyarı (yeni SOS / kritik ihbar): 3 × iki tonlu bip, ~1,2 sn, WAV."""
+    import io
+    import math
+    import struct
+    import wave
+    rate, out = 22050, []
+    for _ in range(3):
+        for freq in (880.0, 660.0):
+            n = int(rate * 0.16)
+            out += [0.6 * min(1.0, i / 200, (n - i) / 200) * math.sin(2 * math.pi * freq * i / rate) for i in range(n)]
+        out += [0.0] * int(rate * 0.08)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", int(v * 32767)) for v in out))
+    return buf.getvalue()
 
 
 def time_ago(ts: float, now: float) -> str:

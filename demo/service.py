@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field, replace
 
 from geocode import GeocodeError
@@ -239,9 +240,88 @@ def apply_device_location(a: Analysis, lat: float, lon: float, geocoder=None) ->
     return a
 
 
-def submit(store, a: Analysis, kaynak: str = "vatandaş", zaman=None, cihaz: str = ""):
-    """(Talep, yeni_mi)"""
-    return store.add(mesaj=a.text, norm=normalize(a.text), ihtiyaclar=a.needs, oncelik=a.route.priority,
+# Durum değişince gönderene giden otomatik bilgi (uygulamada "Taleplerim"de, webde takip koduyla görünür).
+# "Yeni"ye geri alma bildirilmez. SMS ile gelenlere uygulamadan yazılamaz (numara saklanmaz).
+AUTO_NOTICE_BY = "otomatik"
+LANGUAGES = {"tr": "Türkçe", "en": "İngilizce", "ar": "Arapça"}       # uygulama dilleri (gönderenin seçtiği)
+STATUS_NOTICES = {
+    "tr": {
+        "Yönlendirildi": "Talebiniz {birim} ekibine iletildi. Bulunduğunuz yer güvenliyse orada kalın; durum "
+                         "değişince size buradan haber vereceğiz.",
+        "Ekip yolda": "Ekip yola çıktı. Telefonunuzu açık tutun; mümkünse ses verin veya görünür bir yerde bekleyin.",
+        "Çözüldü": "Talebiniz çözüldü olarak kapatıldı. Hâlâ yardıma ihtiyacınız varsa buradan yazın; hayati "
+                   "tehlikede 112'yi arayın.",
+    },
+    "en": {
+        "Yönlendirildi": "Your request has been forwarded to the {birim} team. If where you are is safe, stay there; "
+                         "we will update you here when the status changes.",
+        "Ekip yolda": "A team is on the way. Keep your phone on; if possible, make noise or wait somewhere visible.",
+        "Çözüldü": "Your request has been closed as resolved. If you still need help, write here; in a "
+                   "life-threatening emergency call 112.",
+    },
+    "ar": {
+        "Yönlendirildi": "تم تحويل طلبك إلى فريق {birim}. إذا كان مكانك آمنًا فابقَ فيه؛ سنخبرك هنا عند تغيّر "
+                         "الحالة.",
+        "Ekip yolda": "الفريق في الطريق إليك. أبقِ هاتفك مفتوحًا، وإن أمكن أصدر صوتًا أو انتظر في مكان ظاهر.",
+        "Çözüldü": "تم إغلاق طلبك على أنه تم حلّه. إذا كنت ما زلت بحاجة إلى مساعدة فاكتب هنا؛ وفي حالات الخطر "
+                   "على الحياة اتصل بـ 112.",
+    },
+}
+STATUS_NOTICE = STATUS_NOTICES["tr"]
+
+
+def change_status(store, talep_id: int, durum: str, by: str = "", incident: bool = False) -> list:
+    """Durumu değiştirir ve durumu gerçekten değişen her ihbarın gönderenine otomatik bilgi yazar. Değişen id'ler."""
+    changed = store.set_status(talep_id, durum, by=by, incident=incident)
+    if durum in STATUS_NOTICE:
+        for i in changed:
+            t = store.get(i)
+            if t is not None and t.kaynak != "sms":           # gönderenin dilinde
+                text = STATUS_NOTICES.get(t.dil, STATUS_NOTICE)[durum]
+                store.send_message(i, "merkez", text.format(birim=t.birim), yazan=AUTO_NOTICE_BY)
+    return changed
+
+
+SOS_TEXT = "SOS: Acil yardım gerekiyor (uygulamadaki SOS düğmesiyle gönderildi)."
+
+
+def make_sos(a: Analysis) -> Analysis:
+    """SOS düğmesi: kişi büyük olasılıkla yazamıyor (enkaz, yaralı). Mesajdan bağımsız olarak arama kurtarma
+    ihtiyacı ve Kritik öncelik verilir; mesajda başka ihtiyaç varsa korunur."""
+    a.needs = ["Kurtarma"] + [n for n in a.needs if n != "Kurtarma"]
+    a.urgent = True
+    a.route = route(a.needs, True)
+    return a
+
+
+VOICE_TEXT = "Sesli mesaj gönderildi (yazılı açıklama yok); lütfen dinleyin."
+TEXT_ONLY_FLAGS = {"yardim_talebi_degil", "anlamsiz_metin"}       # yalnızca yazıya bakan şüphe işaretleri
+
+
+def make_voice(a: Analysis) -> Analysis:
+    """Sesli mesaj: model sesi anlayamaz. Yazıdan ihtiyaç çıkmadıysa bir görevli dinlesin diye koordinasyon
+    merkezine, bekletilmesin diye Yüksek öncelikle düşer."""
+    if a.route.priority == "İncelenecek":
+        a.route = Route("Yüksek", a.route.unit, a.route.phone, a.route.other_units)
+    return a
+
+
+def submit(store, a: Analysis, kaynak: str = "vatandaş", zaman=None, cihaz: str = "", sos: bool = False,
+           telefon: str = "", dil: str = "tr", ses: bool = False):
+    """(Talep, yeni_mi). SOS'ta aynı mesaj farklı kişilerden gelir; birleştirme cihaz + yaklaşık konumla yapılır
+    (aynı telefonun aynı yerden tekrar basması tek talep sayılır). Sesli mesajlar hiç birleştirilmez (her kayıt
+    farklıdır)."""
+    norm = normalize(a.text)
+    flags = suspicion(a)
+    if ses:
+        norm = f"ses|{cihaz or 'web'}|{time.time()}"
+        # İçerik seste: sabit yer tutucu yazıya bakan işaretler ("yardım talebi değil", "anlamsız") yanıltıcı olur
+        flags = [f for f in flags if f not in TEXT_ONLY_FLAGS]
+    elif sos:
+        where = f"{a.lat:.3f},{a.lon:.3f}" if a.lat is not None else "konumsuz"
+        norm = f"sos|{cihaz or 'web'}|{where}"
+    return store.add(mesaj=a.text, norm=norm, ihtiyaclar=a.needs, oncelik=a.route.priority,
                      olasilik=a.probability, birim=a.route.unit, diger_birimler=a.route.other_units,
                      adres=a.place, il=a.address.il, ilce=a.address.ilce, lat=a.lat, lon=a.lon,
-                     konum_duzeyi=a.level, kaynak=kaynak, zaman=zaman, cihaz=cihaz, supheli=suspicion(a))
+                     konum_duzeyi=a.level, kaynak=kaynak, zaman=zaman, cihaz=cihaz, supheli=flags, sos=sos,
+                     telefon=telefon, dil=dil if dil in LANGUAGES else "tr")

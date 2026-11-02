@@ -18,8 +18,7 @@ def classify(lines: tuple) -> dict:
     return dict(zip(lines, get_tr_predictor().probs(list(lines))))
 
 
-st.set_page_config(layout="wide")
-st.title("Toplu mesaj analizi", icon=":material/map:", anchor=False)
+st.title("Mesaj akışı taraması", icon=":material/travel_explore:", anchor=False)
 st.caption("Bir mesaj akışını (ör. sosyal medya) toplu okur, yardım taleplerini öne alır ve konumlarını haritada "
            "gösterir. Kayıt açmaz.")
 
@@ -71,15 +70,14 @@ with st.container(border=True):
     else:
         geo = get_geocoder()
         points, missing, err, seen = [], [], None, {}
-        todo = [q for a in addresses.values() if a for q, _ in a.queries()[:1]
-                if f"search|tr|{q.lower()}" not in geo.cache]
         try:
-            with st.spinner(f"{len(todo)} konum haritada aranıyor…" if todo else "Konumlar yükleniyor…"):
+            with st.spinner("Konumlar haritada aranıyor…"):
                 for i in rep.items:
                     a = addresses.get(i.text)
                     if not a:
                         continue
-                    hit = next(((p, lvl) for q, lvl in a.queries() if (p := geo.search(q))), None)
+                    hit = next(((p, lvl) for q, lvl, kinds, feat in a.queries()
+                                if (p := geo.search(q, kinds=kinds, feature=feat))), None)
                     if hit is None:
                         missing.append(a.label)
                         continue

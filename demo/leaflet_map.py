@@ -38,7 +38,7 @@ for (const p of pts) {{
     const d = document.createElement('div'); d.textContent = line; if (i > 0) d.className = 'n'; box.appendChild(d);
   }}
   L.circleMarker([p.lat, p.lon], {{radius: p.radius, color: '#fff', weight: 2, fillColor: p.color,
-    fillOpacity: 0.9}}).bindPopup(box).addTo(map);
+    fillOpacity: p.opacity ?? 0.9}}).bindPopup(box).addTo(map);
   ll.push([p.lat, p.lon]);
 }}
 if (ll.length) map.fitBounds(ll, {{padding: [40, 40], maxZoom: 13}});

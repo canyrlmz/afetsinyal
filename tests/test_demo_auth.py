@@ -10,8 +10,8 @@ sys.path.insert(0, ROOT)
 
 import pytest  # noqa: E402
 
-from auth import (MAX_FAILS, Throttle, check_login, hash_password, load_users, save_users,  # noqa: E402
-                  verify_password)
+from auth import (MAX_FAILS, Throttle, check_login, hash_password, load_roles, load_users,  # noqa: E402
+                  save_users, verify_password)
 
 FAST = 1000                                     # testte düşük iterasyon
 
@@ -31,6 +31,22 @@ def test_users_file_roundtrip(tmp_path):
     assert list(load_users(p)) == ["yonetici"]
     with pytest.raises(ValueError):
         save_users({"Kötü Ad": "x"}, p)
+
+
+def test_roles(tmp_path):
+    p = str(tmp_path / "y.toml")
+    h = hash_password("sifre123", iterations=FAST)
+    save_users({"can": h}, p)                                                  # ilk hesap süper yönetici
+    assert load_roles(p) == {"can": "super"}
+    save_users({"can": h, "ayse": h}, p, roles={"can": "super", "ayse": "gorevli"})
+    assert load_roles(p) == {"can": "super", "ayse": "gorevli"}
+    save_users({"can": h, "ayse": h, "ali": h}, p)                             # rol verilmezse korunur / görevli
+    assert load_roles(p) == {"can": "super", "ayse": "gorevli", "ali": "gorevli"}
+    with pytest.raises(ValueError):                                            # son süper kaldırılamaz
+        save_users({"ayse": h, "ali": h}, p, roles=load_roles(p))
+    assert set(load_users(p)) == {"can", "ayse", "ali"}
+    save_users({"can": h, "ayse.k": h}, p, roles={"can": "super", "ayse.k": "gorevli"})   # noktalı ad
+    assert load_users(p) == {"can": h, "ayse.k": h} and load_roles(p)["ayse.k"] == "gorevli"
 
 
 class Clock:

@@ -11,7 +11,8 @@ sys.path.insert(0, ROOT)
 
 from geocode import GeocodeError, Place  # noqa: E402
 from routing import route, summary  # noqa: E402
-from service import analyze, apply_device_location, apply_pin, parse_sms, sms_reply, submit, suspicion  # noqa: E402
+from service import (STATUS_NOTICE, analyze, apply_device_location, apply_pin, change_status,  # noqa: E402
+                     parse_sms, sms_reply, submit, suspicion)
 from store import Store  # noqa: E402
 from tr import Address  # noqa: E402
 
@@ -252,3 +253,78 @@ def test_store_submit_dedupe_status(tmp_path):
     assert new3 and t3.id != t1.id and s.max_id() == t3.id and len(s.all()) == 2
     s.clear(kaynak="örnek"); assert len(s.all()) == 2
     s.clear(); assert s.all() == [] and s.max_id() == 0
+
+
+def test_store_history_and_first_action(tmp_path):
+    s = Store(str(tmp_path / "t.sqlite"))
+    t, _ = s.add(mesaj="enkaz", norm="enkaz", ihtiyaclar=["Kurtarma"], oncelik="Kritik", olasilik=0.9,
+                 birim="AFAD", diger_birimler=[], adres="Antakya", il="Hatay", ilce="Antakya", lat=None, lon=None,
+                 konum_duzeyi="ilçe", zaman=100.0)
+    s.set_status(t.id, "Yönlendirildi", by="can", zaman=400.0)
+    s.set_status(t.id, "Ekip yolda", by="ayse", zaman=700.0)
+    s.set_status(t.id, "Çözüldü")                                       # görevlisiz değişiklik geçmişe yazılmaz
+    s.add_note(t.id, "can", "  arayanla   konuşuldu ")
+    s.add_note(t.id, "can", "   ")                                      # boş not yok sayılır
+    h = s.history(t.id)
+    assert [(x.yonetici, x.eylem, x.deger) for x in h] == [
+        ("can", "durum", "Yönlendirildi"), ("ayse", "durum", "Ekip yolda"), ("can", "not", "arayanla konuşuldu")]
+    assert s.first_actions() == {t.id: 400.0}
+    s.clear()
+    assert s.history(t.id) == []
+
+
+def _talep(s, mesaj, needs, lat, lon, duzey="mahalle", ilce="Antakya", zaman=1000.0):
+    return s.add(mesaj=mesaj, norm=mesaj, ihtiyaclar=needs, oncelik="Kritik", olasilik=0.9, birim="AFAD",
+                 diger_birimler=[], adres="", il="Hatay", ilce=ilce, lat=lat, lon=lon, konum_duzeyi=duzey,
+                 zaman=zaman)[0]
+
+
+def test_incident_grouping(tmp_path):
+    s = Store(str(tmp_path / "t.sqlite"))
+    a = _talep(s, "enkaz 1", ["Kurtarma"], 36.2000, 36.1600)
+    b = _talep(s, "enkaz 2", ["Kurtarma", "Su"], 36.2050, 36.1620, duzey="gps")        # ~600 m → aynı olay
+    c = _talep(s, "su lazım", ["Su"], 36.2001, 36.1601)                                 # ana ihtiyaç farklı
+    d = _talep(s, "enkaz uzak", ["Kurtarma"], 36.3000, 36.1600)                         # 11 km
+    e = _talep(s, "enkaz geç", ["Kurtarma"], 36.2000, 36.1600, zaman=1000 + 13 * 3600)  # 13 saat sonra
+    f = _talep(s, "enkaz ilçe", ["Kurtarma"], 36.2000, 36.1600, duzey="ilçe")           # ilçe ↔ mahalle olmaz
+    assert b.olay == a.id and c.olay == c.id and d.olay == d.id and e.olay == e.id and f.olay == f.id
+    s.set_status(a.id, "Ekip yolda", by="can", incident=True)                           # olayın tümüne
+    assert s.get(b.id).durum == "Ekip yolda" and s.get(c.id).durum == "Yeni"
+    g = _talep(s, "enkaz 3", ["Kurtarma"], 36.2001, 36.1601)                            # yeni ihbar olaya katılır
+    assert g.olay == a.id and g.durum == "Ekip yolda"
+    s.detach(a.id, by="can")                                                            # ilk ihbar ayrılınca
+    assert s.get(a.id).olay == a.id and s.get(b.id).olay == b.id == s.get(g.id).olay
+
+
+def test_messages_and_unread(tmp_path):
+    s = Store(str(tmp_path / "t.sqlite"))
+    t = _talep(s, "enkaz", ["Kurtarma"], 36.2, 36.16)
+    assert s.send_message(t.id, "merkez", " ekip  yolda ", yazan="can") and not s.send_message(t.id, "vatandas", " ")
+    s.send_message(t.id, "vatandas", "teşekkürler")
+    assert [(m.yon, m.metin) for m in s.messages(t.id)] == [("merkez", "ekip yolda"), ("vatandas", "teşekkürler")]
+    assert s.unread() == {t.id: 1} and s.unread("merkez") == {t.id: 1}
+    s.mark_read(t.id, "vatandas")
+    assert s.unread() == {}
+    s.clear()
+    assert s.messages(t.id) == []
+
+
+def test_status_change_notifies_senders(tmp_path):
+    s = Store(str(tmp_path / "t.sqlite"))
+    a = _talep(s, "enkaz 1", ["Kurtarma"], 36.2000, 36.1600)
+    b = _talep(s, "enkaz 2", ["Kurtarma"], 36.2010, 36.1605)                        # aynı olay
+    sms = s.add(mesaj="enkaz sms", norm="enkaz sms", ihtiyaclar=["Kurtarma"], oncelik="Kritik", olasilik=0.9,
+                birim="AFAD", diger_birimler=[], adres="", il="Hatay", ilce="Antakya", lat=36.2005, lon=36.1602,
+                konum_duzeyi="mahalle", kaynak="sms", zaman=1000.0)[0]
+    assert b.olay == a.id == sms.olay
+    assert sorted(change_status(s, a.id, "Yönlendirildi", by="can", incident=True)) == [a.id, b.id, sms.id]
+    for t in (a, b):
+        [m] = s.messages(t.id)
+        assert m.yon == "merkez" and m.yazan == "otomatik" and m.metin == STATUS_NOTICE["Yönlendirildi"].format(
+            birim="AFAD")
+    assert s.messages(sms.id) == []                                                 # SMS'e uygulamadan yazılmaz
+    assert change_status(s, a.id, "Yönlendirildi", by="can", incident=True) == []   # aynı durum: tekrar mesaj yok
+    change_status(s, a.id, "Yeni", by="can", incident=True)                         # geri alma bildirilmez
+    assert [len(s.messages(t.id)) for t in (a, b)] == [1, 1]
+    change_status(s, b.id, "Ekip yolda", by="can")                                  # tek ihbar
+    assert [len(s.messages(t.id)) for t in (a, b)] == [1, 2]

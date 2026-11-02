@@ -3,16 +3,25 @@
 Vatandaş uçları (girişsiz, IP başına sınırlı):
   POST /api/v1/analiz            mesaj (+ isteğe bağlı GPS/harita noktası, il/ilçe) → ihtiyaç, konum, birim; kaydetmez
   POST /api/v1/talepler          aynısı + kaydeder → takip kodu
-  GET  /api/v1/talepler/{kod}    takip koduyla durum (mesaj metni dönmez)
+  POST /api/v1/talepler/durumlar birden çok takip kodunun durumu tek istekte (Taleplerim ekranı)
+  GET  /api/v1/talepler/{kod}    takip koduyla durum + koordinasyon merkeziyle yazışma (talep metni dönmez)
+  POST /api/v1/talepler/{kod}/mesajlar   koordinasyon merkezine yanıt yaz
+  DELETE /api/v1/talepler/{kod}/telefon  geri aranma numarasını sil
+  (POST /talepler: "sos": true → SOS düğmesi, konumsuz da kabul; "telefon" → ekipler geri arayabilir;
+   "ses" → base64 sesli mesaj (≤ 60 sn), konumsuz da kabul; "dil" → tr | en | ar, otomatik bilgiler bu dilde)
+  GET  /api/v1/yonetici/talepler/{kod}/ses   sesli mesaj dosyası (yönetici)
 Yönetici uçları (Bearer jeton):
   POST  /api/v1/yonetici/giris               kullanıcı adı + şifre → jeton (8 sa)
   GET   /api/v1/yonetici/talepler            tüm talepler (açık / tümü)
   PATCH /api/v1/yonetici/talepler/{kod}      durum güncelle
+  GET/POST /api/v1/yonetici/talepler/{kod}/mesajlar   gönderenle yazışma
 Çekirdek mantık demo/ modüllerindedir (tr, service, routing, store, auth, geocode); Streamlit demosu da aynılarını
 kullanır, ikisi aynı SQLite kaydını paylaşır.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
 import os
@@ -26,6 +35,7 @@ from typing import Callable, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,15 +46,19 @@ for p in (os.path.join(ROOT, "demo"), ROOT):
 from api.security import RateLimiter, load_secret, make_token, read_token, TOKEN_TTL  # noqa: E402
 from auth import Throttle, check_login, load_users  # noqa: E402
 from routing import PRIORITY_ORDER  # noqa: E402
-from service import (Analysis, analyze, apply_device_location, apply_pin, parse_sms, sms_reply,  # noqa: E402
-                     submit)
+from service import (Analysis, analyze, apply_device_location, apply_pin, change_status, make_sos,  # noqa: E402
+                     make_voice, parse_sms, sms_reply, submit)
 from store import Store, Talep  # noqa: E402
 from tr import ILLER, Address, extract_address  # noqa: E402
 
 API_VERSION = "0.1.0"
 LIMITS = {"analiz": (30, 60), "talep": (10, 60), "sorgu": (30, 60), "giris": (10, 60),   # (istek, sn) / IP
-          "cihaz": (5, 3600)}                                                              # talep / cihaz / saat
+          "mesaj": (10, 60), "cihaz": (5, 3600)}                                                              # talep / cihaz / saat
 CIHAZ_RE = re.compile(r"[0-9a-f]{16,64}")
+TELEFON_RE = re.compile(r"\+?\d{10,15}")
+VOICE_MAX = 1_500_000                                   # bayt (60 sn AAC ~ 0,5 MB; pay bırakıldı)
+VOICE_MIME = {"m4a": "audio/mp4", "webm": "audio/webm", "wav": "audio/wav", "mp3": "audio/mpeg",
+              "caf": "audio/x-caf"}
 
 
 # ---- bağımlılıklar --------------------------------------------------------------------------------------------------
@@ -106,6 +120,23 @@ class MesajIstegi(BaseModel):
     cihaz_konumu: Konum | None = Field(
         default=None, description="Cihazın kendi GPS'i (kullanıcı onaylamadı): mesajdaki yeri ezmez; mesajda yer "
                                   "yoksa ya da yakınsa kullanılır, uzaksa mesajdaki yer kalır")
+    sos: bool = Field(False, description="SOS düğmesi (tek dokunuş): arama kurtarma, Kritik; konum yoksa da kaydedilir")
+    telefon: str | None = Field(None, description="İsteğe bağlı geri aranma numarası (yalnızca görevli görür)")
+    dil: Literal["tr", "en", "ar"] = Field("tr", description="Uygulama dili: otomatik bilgilendirmeler bu dilde")
+    ses: str | None = Field(None, max_length=2_100_000, description="Sesli mesaj, base64 (en fazla ~1,5 MB)")
+    ses_turu: Literal["m4a", "webm", "wav", "mp3", "caf"] = "m4a"
+
+    @field_validator("telefon")
+    @classmethod
+    def _telefon(cls, v):
+        if v is None:
+            return None
+        v = re.sub(r"[\s().-]", "", v)
+        if not v:
+            return None
+        if not TELEFON_RE.fullmatch(v):
+            raise ValueError("telefon numarası geçersiz (10-15 rakam)")
+        return v
 
     @field_validator("mesaj")
     @classmethod
@@ -148,12 +179,31 @@ class TalepYaniti(BaseModel):
     bildirim: int
 
 
+class YazismaMesaji(BaseModel):
+    zaman: str
+    yon: Literal["merkez", "vatandas"] = Field(description="merkez: koordinasyon merkezi yazdı; vatandas: gönderen")
+    metin: str
+
+
 class TalepDurumu(BaseModel):
     kod: str
     durum: str
     birim: str
     adres: str
     guncelleme: str
+    olay_bildirim: int = Field(1, description="Aynı olayı bildiren toplam kişi sayısı")
+    telefon_var: bool = Field(False, description="Gönderen geri aranma numarası bıraktı mı (numara dönmez)")
+    mesajlar: list[YazismaMesaji] = Field(default_factory=list,
+                                          description="Koordinasyon merkeziyle yazışma (yalnızca talebi gönderen "
+                                                      "cihaz görür)")
+
+
+class DurumSorgusu(BaseModel):
+    kodlar: list[str] = Field(min_length=1, max_length=30, description="Bu telefondan gönderilen takip kodları")
+
+
+class MesajYaz(BaseModel):
+    metin: str = Field(min_length=1, max_length=1000)
 
 
 class YoneticiTalebi(BaseModel):
@@ -177,6 +227,10 @@ class YoneticiTalebi(BaseModel):
     kaynak: str
     supheli: list[str] = Field(default_factory=list,
                                description="Şüphe işaretleri (talep reddedilmez; koordinatör değerlendirir)")
+    sos: bool = False
+    telefon: str = Field("", description="Gönderenin geri aranma numarası (verdiyse)")
+    sesli: bool = Field(False, description="Sesli mesaj var (GET .../ses)")
+    dil: str = "tr"
 
 
 class GirisIstegi(BaseModel):
@@ -210,12 +264,24 @@ def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="seconds")
 
 
+def _thread(store: Store, t: Talep) -> list[YazismaMesaji]:
+    return [YazismaMesaji(zaman=_iso(m.zaman), yon=m.yon, metin=m.metin) for m in store.messages(t.id)]
+
+
+def _can_chat(t: Talep, cihaz: str) -> bool:
+    """Yazışmayı yalnızca talebi gönderen görür: uygulamadan gelen talepte aynı cihaz kimliği gerekir; web
+    talebinde (cihaz kimliği yok) takip kodu yeterlidir. SMS taleplerine uygulamadan yazılamaz."""
+    if t.kaynak == "sms":
+        return False
+    return not t.cihaz or hmac.compare_digest(t.cihaz, cihaz.strip().lower())
+
+
 def _to_admin(t: Talep) -> YoneticiTalebi:
     return YoneticiTalebi(kod=t.kod, zaman=_iso(t.zaman), guncelleme=_iso(t.guncelleme), mesaj=t.mesaj,
                           ihtiyaclar=t.ihtiyaclar, oncelik=t.oncelik, olasilik=round(t.olasilik, 4), birim=t.birim,
                           diger_birimler=t.diger_birimler, adres=t.adres, il=t.il, ilce=t.ilce, lat=t.lat, lon=t.lon,
                           konum_duzeyi=t.konum_duzeyi, durum=t.durum, bildirim=t.bildirim, kaynak=t.kaynak,
-                          supheli=t.supheli)
+                          supheli=t.supheli, sos=t.sos, telefon=t.telefon, sesli=bool(t.ses), dil=t.dil)
 
 
 # ---- uygulama -------------------------------------------------------------------------------------------------------
@@ -239,7 +305,7 @@ def create_app(core: Core | None = None) -> FastAPI:
                               "Araştırma demosudur; hiçbir kuruma gerçek bildirim gönderilmez.")
     origins = [o.strip() for o in os.environ.get("HUMAID_API_CORS", "").split(",") if o.strip()]
     if origins:
-        app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PATCH"],
+        app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PATCH", "DELETE"],
                            allow_headers=["Authorization", "Content-Type", "X-Cihaz-Kimligi"])
 
     def limit(name: str):
@@ -309,10 +375,27 @@ def create_app(core: Core | None = None) -> FastAPI:
             if not c.limiter.allow(f"cihaz:{cihaz}", n, window):
                 raise HTTPException(429, "Bu cihazdan çok sayıda talep gönderildi. Lütfen biraz bekleyin; "
                                          "acil durumda 112'yi arayın.")
+        voice = None
+        if req.ses:
+            try:
+                voice = base64.b64decode(req.ses, validate=True)
+            except (binascii.Error, ValueError):
+                raise HTTPException(422, "Ses kaydı okunamadı.")
+            if not 1000 <= len(voice) <= VOICE_MAX:
+                raise HTTPException(422, "Ses kaydı çok kısa ya da çok uzun (en fazla 60 sn).")
+        if req.sos and not req.mesaj.upper().startswith("SOS"):
+            req = req.model_copy(update={"mesaj": f"SOS: {req.mesaj}"[:600]})
         a = run_analysis(req, c)
-        if not a.place and a.lat is None:
+        if req.sos:
+            make_sos(a)                     # konumsuz da kaydedilir: görevli yazışarak / arayarak sorar
+        if voice is not None:
+            make_voice(a)                   # görevli dinler; konumsuz da kaydedilir
+        if not req.sos and voice is None and not a.place and a.lat is None:
             raise HTTPException(422, "Konum gerekli: mesajda yer adı yok. GPS/harita noktası veya il gönderin.")
-        t, new = submit(c.store, a, kaynak="mobil", cihaz=cihaz)
+        t, new = submit(c.store, a, kaynak="mobil", cihaz=cihaz, sos=req.sos, telefon=req.telefon or "",
+                        dil=req.dil, ses=voice is not None)
+        if voice is not None:
+            c.store.save_voice(t.id, voice, req.ses_turu)
         return TalepYaniti(kod=t.kod, yeni=new, durum=t.durum, oncelik=t.oncelik, birim=t.birim, adres=t.adres,
                            bildirim=t.bildirim)
 
@@ -339,13 +422,59 @@ def create_app(core: Core | None = None) -> FastAPI:
         t, new = submit(c.store, a, kaynak="sms", cihaz=cihaz)
         return SmsYaniti(kod=t.kod, yeni=new, birim=t.birim, yanit=sms_reply(t.kod, t.birim, new))
 
-    @app.get("/api/v1/talepler/{kod}", response_model=TalepDurumu, tags=["vatandaş"],
-             dependencies=[Depends(limit("sorgu"))])
-    def talep_durumu(kod: str, c: Core = Depends(get_core)):
+    def find(kod: str, c: Core) -> Talep:
         t = c.store.by_code(kod) if len(kod) <= 16 else None
         if t is None:
             raise HTTPException(404, "Bu kodla bir talep bulunamadı.")
-        return TalepDurumu(kod=t.kod, durum=t.durum, birim=t.birim, adres=t.adres, guncelleme=_iso(t.guncelleme))
+        return t
+
+    def status_reply(t: Talep, c: Core, cihaz: str) -> TalepDurumu:
+        n = sum(o.bildirim for o in c.store.all() if o.olay == t.olay)
+        chat = _can_chat(t, cihaz)
+        if chat:
+            c.store.mark_read(t.id, "merkez")
+        return TalepDurumu(kod=t.kod, durum=t.durum, birim=t.birim, adres=t.adres, guncelleme=_iso(t.guncelleme),
+                           olay_bildirim=n, mesajlar=_thread(c.store, t) if chat else [],
+                           telefon_var=bool(t.telefon) if chat else False)
+
+    @app.post("/api/v1/talepler/durumlar", response_model=dict[str, TalepDurumu], tags=["vatandaş"],
+              dependencies=[Depends(limit("sorgu"))])
+    def talep_durumlari(req: DurumSorgusu, c: Core = Depends(get_core), x_cihaz_kimligi: str = Header(default="")):
+        """Uygulamanın "Taleplerim" ekranı: birden çok talebin durumu tek istekte (ekran açıkken birkaç saniyede bir
+        sorulur; tek tek sormak istek sınırını hızla doldurur). Bulunamayan kodlar yanıtta yer almaz."""
+        out = {}
+        for kod in dict.fromkeys(k.strip().upper() for k in req.kodlar):
+            t = c.store.by_code(kod) if len(kod) <= 16 else None
+            if t is not None:
+                out[t.kod] = status_reply(t, c, x_cihaz_kimligi)
+        return out
+
+    @app.get("/api/v1/talepler/{kod}", response_model=TalepDurumu, tags=["vatandaş"],
+             dependencies=[Depends(limit("sorgu"))])
+    def talep_durumu(kod: str, c: Core = Depends(get_core), x_cihaz_kimligi: str = Header(default="")):
+        return status_reply(find(kod, c), c, x_cihaz_kimligi)
+
+    @app.delete("/api/v1/talepler/{kod}/telefon", response_model=TalepDurumu, tags=["vatandaş"],
+                dependencies=[Depends(limit("mesaj"))])
+    def telefon_sil(kod: str, c: Core = Depends(get_core), x_cihaz_kimligi: str = Header(default="")):
+        """Gönderen, verdiği geri aranma numarasını siler."""
+        t = find(kod, c)
+        if not _can_chat(t, x_cihaz_kimligi):
+            raise HTTPException(403, "Bu talebi yalnızca gönderen cihaz değiştirebilir.")
+        c.store.set_phone(t.id, "")
+        return status_reply(c.store.get(t.id), c, x_cihaz_kimligi)
+
+    @app.post("/api/v1/talepler/{kod}/mesajlar", response_model=TalepDurumu, status_code=201, tags=["vatandaş"],
+              dependencies=[Depends(limit("mesaj"))])
+    def vatandas_mesaj(kod: str, req: MesajYaz, c: Core = Depends(get_core),
+                       x_cihaz_kimligi: str = Header(default="")):
+        """Gönderen, koordinasyon merkezine yanıt / ek bilgi yazar."""
+        t = find(kod, c)
+        if not _can_chat(t, x_cihaz_kimligi):
+            raise HTTPException(403, "Bu talebe yalnızca talebi gönderen cihazdan yazılabilir.")
+        if not c.store.send_message(t.id, "vatandas", req.metin):
+            raise HTTPException(422, "Mesaj boş olamaz.")
+        return status_reply(t, c, x_cihaz_kimligi)
 
     @app.post("/api/v1/yonetici/giris", response_model=GirisYaniti, tags=["yönetici"],
               dependencies=[Depends(limit("giris"))])
@@ -367,8 +496,32 @@ def create_app(core: Core | None = None) -> FastAPI:
         t = c.store.by_code(kod)
         if t is None:
             raise HTTPException(404, "Talep bulunamadı.")
-        c.store.set_status(t.id, req.durum)
+        change_status(c.store, t.id, req.durum, by=user, incident=True)   # gönderenlere otomatik bilgi gider
         return _to_admin(c.store.get(t.id))
+
+    @app.get("/api/v1/yonetici/talepler/{kod}/ses", tags=["yönetici"],
+             response_class=FileResponse, responses={404: {"description": "Sesli mesaj yok"}})
+    def yonetici_ses(kod: str, user: str = Depends(admin), c: Core = Depends(get_core)):
+        t = find(kod, c)
+        path = c.store.voice_path(t)
+        if not path or not os.path.exists(path):
+            raise HTTPException(404, "Bu talepte sesli mesaj yok.")
+        return FileResponse(path, media_type=VOICE_MIME.get(t.ses.rsplit(".", 1)[-1], "application/octet-stream"))
+
+    @app.get("/api/v1/yonetici/talepler/{kod}/mesajlar", response_model=list[YazismaMesaji], tags=["yönetici"])
+    def yonetici_yazisma(kod: str, user: str = Depends(admin), c: Core = Depends(get_core)):
+        t = find(kod, c)
+        c.store.mark_read(t.id, "vatandas")
+        return _thread(c.store, t)
+
+    @app.post("/api/v1/yonetici/talepler/{kod}/mesajlar", response_model=list[YazismaMesaji], status_code=201,
+              tags=["yönetici"])
+    def yonetici_mesaj(kod: str, req: MesajYaz, user: str = Depends(admin), c: Core = Depends(get_core)):
+        """Görevli, talebi gönderen kişiye yazar (gönderen uygulamada / takip koduyla görür)."""
+        t = find(kod, c)
+        if not c.store.send_message(t.id, "merkez", req.metin, yazan=user):
+            raise HTTPException(422, "Mesaj boş olamaz.")
+        return _thread(c.store, t)
 
     return app
 

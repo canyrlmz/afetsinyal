@@ -1,7 +1,8 @@
 """Yönetici girişi (yerel demo): PBKDF2-SHA256 şifre özetleri, deneme sınırı.
 
 Şifreler düz metin tutulmaz; `D:\\HumAID\\demo_data\\yoneticiler.toml` (repo dışında) dosyasında yalnızca tuzlu özetler
-vardır. Kullanıcı eklemek / şifre değiştirmek için: `python scripts/set_admin_password.py`.
+vardır. Kullanıcı eklemek / şifre değiştirmek için: `python scripts/set_admin_password.py` veya panelde
+Yönetim → Görevliler (yalnızca süper yönetici). Roller: "super" (görevli ekler / kaldırır) ve "gorevli".
 Gerçek bir dağıtımda bunun yerine kurumun kimlik sağlayıcısıyla (OIDC, st.login) giriş kullanılmalıdır.
 """
 from __future__ import annotations
@@ -24,6 +25,7 @@ ITERATIONS = 600_000
 MIN_PASSWORD = 8
 MAX_FAILS, WINDOW, LOCK = 5, 300, 60          # 5 dk içinde 5 hatalı deneme → 60 sn kilit
 USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,32}$")
+ROLES = {"super": "Süper yönetici", "gorevli": "Görevli"}
 
 
 def hash_password(password: str, salt: bytes | None = None, iterations: int = ITERATIONS) -> str:
@@ -50,18 +52,42 @@ def load_users(path: str | None = None) -> dict:
         return {}
     import tomllib
     with open(path, "rb") as f:
-        return {str(k): str(v) for k, v in tomllib.load(f).get("yoneticiler", {}).items()}
+        return {str(k): v for k, v in tomllib.load(f).get("yoneticiler", {}).items() if isinstance(v, str)}
 
 
-def save_users(users: dict, path: str | None = None):
+def load_roles(path: str | None = None) -> dict:
+    """{kullanıcı: "super" | "gorevli"}. Hiç süper yönetici tanımlı değilse (eski dosyalar) herkes süper sayılır,
+    böylece ilk hesap sahibi görevli ekleyebilir."""
     path = path or users_file()
+    users = load_users(path)
+    raw = {}
+    if os.path.exists(path):
+        import tomllib
+        with open(path, "rb") as f:
+            raw = {str(k): str(v) for k, v in tomllib.load(f).get("roller", {}).items()}
+    if "super" not in {raw.get(u) for u in users}:
+        return {u: "super" for u in users}
+    return {u: raw.get(u) if raw.get(u) in ROLES else "gorevli" for u in users}
+
+
+def save_users(users: dict, path: str | None = None, roles: dict | None = None):
+    """Hesapları yazar. roles verilmezse dosyadaki roller korunur; en az bir süper yönetici kalmalıdır."""
+    path = path or users_file()
+    if roles is None:                                 # betik / eski çağrılar: mevcut roller; hiç süper yoksa herkes
+        roles = {u: r for u, r in load_roles(path).items() if u in users}
+        if "super" not in roles.values():
+            roles = {u: "super" for u in users}
+    roles = {u: roles.get(u, "gorevli") for u in users}
+    if users and "super" not in roles.values():
+        raise ValueError("en az bir süper yönetici kalmalı")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     lines = ["# Yönetici hesapları (yalnızca PBKDF2 özetleri). scripts/set_admin_password.py ile düzenleyin.",
              "[yoneticiler]"]
     for u, h in sorted(users.items()):
         if not USERNAME_RE.match(u) or '"' in h:
             raise ValueError(f"geçersiz kayıt: {u}")
-        lines.append(f'{u} = "{h}"')
+        lines.append(f'"{u}" = "{h}"')                 # tırnaklı anahtar: "ayse.k" iç içe tabloya dönüşmesin
+    lines += ["", "[roller]"] + [f'"{u}" = "{roles[u]}"' for u in sorted(users)]
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

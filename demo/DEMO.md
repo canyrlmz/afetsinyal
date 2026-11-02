@@ -1,21 +1,21 @@
 # Afet Yardım — HumAID tez demosu
 
-İki ekranlı yerel bir web uygulaması (Streamlit):
+İki ayrı ekran, tek kayıt:
 
-1. **Yardım iste** (vatandaş, telefona göre tasarlandı): kişi ne olduğunu ve nerede olduğunu yazar → sistem
-   mesajdan ihtiyacı (Türkçe model) ve konumu (81 il, ~920 ilçe, mahalle / sokak) bulur → haritada gösterir.
-   Adres tam bulunamazsa açıkça söyler ("ilçe merkezi gösteriliyor") ve kişiden **haritaya dokunarak** veya iğneyi
-   sürükleyerek tam yerini işaretlemesini ister; işaretlenen noktanın adresi ters aramayla yazılır. Güvenli
-   bağlamda (bu bilgisayarda localhost veya HTTPS) **"Konumumu bul"** düğmesi GPS'i kullanır. Haritayı
-   kullanamayan için il / ilçe seçimi var. Talep gönderilir, **takip kodu** verilir (ör. `TR-4821`).
-2. **Koordinasyon merkezi** (yalnızca **yönetici girişiyle**; menüde giriş yapmayana görünmez, adresi doğrudan
-   yazan da açamaz): talepler canlı düşer (4 sn'de bir yenilenir, yeni talepte bildirim çıkar);
-   Kritik / Yüksek / Normal / İncelenecek renkleriyle harita ve öncelik kartları; her kartta konum, mesaj, önerilen
-   birim ve tek dokunuşla durum (Yeni → Yönlendirildi → Ekip yolda → Çözüldü). Aynı mesaj ikinci kez gelirse yeni
-   kayıt açılmaz, "2 kişi bildirdi" olarak sayılır.
+1. **Vatandaş ekranı — AfetSinyal uygulaması** (`mobile/`, telefonda Expo Go ile, bilgisayarda webde
+   `localhost:8081`): kişi ne olduğunu ve nerede olduğunu yazar → API (`api/`, port 8765) ihtiyacı (Türkçe model) ve
+   konumu bulur → talep kaydedilir, takip kodu verilir. **Taleplerim** ekranında durum ve koordinasyon merkeziyle
+   yazışma görünür. Ayrıntı: `mobile/README.md`.
+2. **Koordinasyon Merkezi — bu site** (Streamlit, port 8501, yalnızca görevliler): açılınca yalnızca görevli girişi
+   görünür; vatandaş menüsü yoktur. Girişten sonra:
+   - **Koordinasyon merkezi**: olaylar canlı düşer (5 sn'de bir, yeni ihbar ve mesajda bildirim); en yeni üstte
+     (istenirse önceliğe göre); aynı yerdeki aynı olayın ihbarları tek olayda birleşir; harita ve **yoğunluk
+     haritası** (yangın, sel, kaza, kurtarma…); olay ayrıntısında durum, **gönderenle yazışma**, iç notlar ve işlem
+     geçmişi; tablo, CSV ve **zaman analizi**.
+   - **Mesaj akışı taraması**: sosyal medya akışı gibi toplu mesajları sınıflandırır (kayıt açmaz).
+   - **Yönetim**: sistem durumu, görevliler, örnek senaryo, araştırma sayfalarını menüde gösterme.
 
-**Araştırma** menüsünde (yalnızca yönetici): toplu mesaj analizi (ör. sosyal medya akışı, kayıt açmaz), İngilizce
-HumAID bulguları ve İngilizce model.
+`app_pages/yardim.py` eski Streamlit vatandaş formudur; menüde yoktur (vatandaş ekranı artık uygulamadadır).
 
 ## Yönetici hesabı
 İlk kullanımdan önce bir hesap oluşturun (şifre ekranda görünmez; yalnızca PBKDF2 özeti
@@ -38,37 +38,37 @@ Telefondan da denemek için (aynı Wi-Fi ağı): `run_mobil.ps1` — aşağıya 
 ```powershell
 D:\HumAID\humaid_agent\demo\run_mobil.ps1
 ```
-Betik bilgisayarın yerel ağ adresini yazar (ör. `http://192.168.1.25:8501`); telefonda bu adresi açın. Windows
-güvenlik duvarı ilk seferde izin isteyebilir — **yalnızca "Özel ağlar"** için izin verin. Bu modda uygulama aynı
-ağdaki herkese açıktır ve giriş/şifre yoktur; yalnızca güvendiğiniz ağda (ev, kendi telefonunuzun erişim noktası)
-çalıştırın, iş bitince Ctrl+C ile kapatın.
+Betik bilgisayarın yerel ağ adresini yazar (ör. `http://192.168.1.25:8501`); koordinasyon merkezini tabletten /
+telefondan bu adresle açabilirsiniz (görevli girişi gerekir). Windows güvenlik duvarı ilk seferde izin isteyebilir —
+**yalnızca "Özel ağlar"** için izin verin. Yalnızca güvendiğiniz ağda çalıştırın, iş bitince Ctrl+C ile kapatın.
 
 ## Sunum akışı (5 dk)
-1. Koordinasyon merkezi → **Demo → Örnek senaryoyu yükle**: 14 talep haritaya düşer (Hatay, Kahramanmaraş, Malatya…).
+1. Koordinasyon merkezine giriş → **Yönetim → Örnek senaryoyu yükle**: 14 talep haritaya düşer (Hatay, Kahramanmaraş, Malatya…).
    Kritikler (enkaz, sağlık) üstte; "Battalgazi'de kardeşimden haber alamıyorum, enkazda olabilir" → model emin değil
    → **İncelenecek** (insan okuması gerekir).
-2. Telefonda (veya ikinci sekmede) **Yardım iste**: ör. "Hatay Defne Sümerler mahallesinde annem diyabet hastası,
+2. Telefonda **AfetSinyal** uygulamasında: ör. "Hatay Defne Sümerler mahallesinde annem diyabet hastası,
    insülini bitti" → konum haritada mahalle düzeyinde, ihtiyaç **Sağlık**, birim **112 Acil Sağlık** → gönder →
    takip kodu.
-3. Koordinasyon merkezine dön: birkaç saniye içinde **bildirim** çıkar, talep en üstte. Durumu "Ekip yolda" yap;
-   telefonda takip koduyla sorgula.
+3. Koordinasyon merkezine dön: birkaç saniye içinde **bildirim** çıkar, talep en üstte. Durumu "Ekip yolda" yap,
+   **Yazışma**'dan gönderene soru sor; telefonda **Taleplerim**'de durum ve mesaj görünür, oradan yanıtla.
 4. Sınırlar: modelin yanıldığı örnek ("Samandağ sahil yolunda çatlaklar" → yanlışlıkla Lojistik/acil), Türkçe modelin
    bu veride ölçülmediği, eşiklerin kalibre edilmediği.
 
 ## Bileşenler
 | Dosya | Görev |
 |---|---|
-| `app.py` | menü; Türkçe modeli açılışta arka planda yükler |
-| `app_pages/yardim.py` | vatandaş ekranı (3 adım: yaz → kontrol et → gönderildi) |
-| `app_pages/merkez.py` | koordinasyon merkezi (canlı liste, harita, durum) |
-| `app_pages/koordinasyon.py` | toplu mesaj analizi (kayıt açmaz) |
+| `app.py` | menü (girişten önce yalnızca giriş sayfası); Türkçe modeli açılışta arka planda yükler |
+| `app_pages/merkez.py` | koordinasyon merkezi (olaylar, harita, yoğunluk, yazışma, zaman analizi) |
+| `app_pages/koordinasyon.py` | mesaj akışı taraması (kayıt açmaz) |
+| `app_pages/yonetim.py` | sistem durumu, görevliler, örnek senaryo |
+| `app_pages/yardim.py` | eski Streamlit vatandaş formu (menüde yok) |
 | `service.py` | mesaj → ihtiyaç → adres → koordinat → birim → kayıt |
 | `tr.py` | Türkçe model + adres çıkarımı (81 il, tüm ilçeler, mahalle/cadde/sokak/bina) |
 | `data/ilceler.json` | il → ilçe listesi, OpenStreetMap'ten (ODbL) `scripts/build_ilceler.py` ile üretildi |
 | `map_picker.py` | haritada işaretleme + "Konumumu bul" (Streamlit Custom Component v2, Leaflet) |
-| `auth.py`, `app_pages/giris.py` | yönetici girişi (PBKDF2, deneme sınırı) |
+| `auth.py`, `app_pages/giris.py` | görevli girişi (PBKDF2, deneme sınırı) |
 | `routing.py` | ihtiyaç → öncelik ve birim (aşağıdaki tablo) |
-| `store.py` | talepler (SQLite, `D:\HumAID\demo_data\talepler.sqlite`, repo dışında) |
+| `store.py` | talepler, olay gruplama, yazışma, işlem geçmişi (SQLite, `D:\HumAID\demo_data\talepler.sqlite`, repo dışında) |
 | `geocode.py` | OpenStreetMap Nominatim (önbellekli, 1 istek/sn) |
 | `leaflet_map.py` | harita (Leaflet + OSM karoları; mesajlar düz metin olarak basılır) |
 
