@@ -339,3 +339,26 @@ def test_batch_status_counts_as_one_request(ctx):
     core.limiter = RateLimiter()
     d = client.post("/api/v1/talepler/durumlar", json={"kodlar": kodlar}, headers=dev).json()
     assert set(d) == set(kodlar) and all("mesajlar" in v for v in d.values())
+
+
+def test_web_app_served_and_tunnel_ip(tmp_path, monkeypatch):
+    web = tmp_path / "web"
+    (web / "_expo").mkdir(parents=True)
+    (web / "index.html").write_text("<html>AfetSinyal</html>", encoding="utf-8")
+    (web / "_expo" / "app.js").write_text("console.log(1)", encoding="utf-8")
+    (tmp_path / "gizli.txt").write_text("gizli", encoding="utf-8")
+    monkeypatch.setenv("HUMAID_WEB_DIR", str(web))
+    core = Core(probs=fake_probs, geocoder=FakeGeo(), store=Store(str(tmp_path / "t.sqlite")), secret=SECRET,
+                limiter=RateLimiter())
+    client = TestClient(create_app(core), client=("127.0.0.1", 50000))          # tünel gibi yerelden bağlanır
+    assert client.get("/").text == "<html>AfetSinyal</html>"
+    assert client.get("/sos").text == "<html>AfetSinyal</html>"                   # tek sayfa: her yol uygulama
+    assert client.get("/_expo/app.js").text == "console.log(1)"
+    assert "gizli" not in client.get("/../gizli.txt").text                       # klasör dışına çıkılamaz
+    assert client.get("/api/v1/yok").status_code == 404
+    assert client.get("/api/v1/saglik").json()["durum"] == "hazir"               # API önce gelir
+    # tünel arkasında sınır kişi başına: farklı cf-connecting-ip → ayrı sayaç
+    for _ in range(30):
+        client.get("/api/v1/talepler/TR-YOK111", headers={"cf-connecting-ip": "1.1.1.1"})
+    assert client.get("/api/v1/talepler/TR-YOK111", headers={"cf-connecting-ip": "1.1.1.1"}).status_code == 429
+    assert client.get("/api/v1/talepler/TR-YOK111", headers={"cf-connecting-ip": "2.2.2.2"}).status_code == 404

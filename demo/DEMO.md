@@ -42,6 +42,17 @@ Betik bilgisayarın yerel ağ adresini yazar (ör. `http://192.168.1.25:8501`); 
 telefondan bu adresle açabilirsiniz (görevli girişi gerekir). Windows güvenlik duvarı ilk seferde izin isteyebilir —
 **yalnızca "Özel ağlar"** için izin verin. Yalnızca güvendiğiniz ağda çalıştırın, iş bitince Ctrl+C ile kapatın.
 
+### İnternetten erişim (başka şehirdeki telefon, hoca)
+Ücretsiz Cloudflare tüneli (hesap gerekmez). `D:\HumAID\tools\cloudflared.exe` gerekir
+([GitHub sürümleri](https://github.com/cloudflare/cloudflared/releases), `cloudflared-windows-amd64.exe`).
+```powershell
+D:\HumAID\humaid_agent\scripts\run_internet.ps1          # -Derle: uygulamanın web sürümünü yeniden derler
+```
+İki link yazar: **Uygulama** (vatandaş; telefonda linke tıklanır, kurulum gerekmez, HTTPS olduğu için GPS ve mikrofon
+çalışır) ve **Koordinasyon merkezi** (görevli girişi). Uygulamanın web sürümünü API aynı adresten sunar
+(`HUMAID_WEB_DIR`). Bilgisayar açık kaldıkça çalışır; adresler her başlatışta değişir. Panel internete açıldığı için
+güçlü şifre kullanın ve başkalarına süper yönetici değil **görevli** hesabı verin.
+
 ## Sunum akışı (5 dk)
 1. Koordinasyon merkezine giriş → **Yönetim → Örnek senaryoyu yükle**: 14 talep haritaya düşer (Hatay, Kahramanmaraş, Malatya…).
    Kritikler (enkaz, sağlık) üstte; "Battalgazi'de kardeşimden haber alamıyorum, enkazda olabilir" → model emin değil

@@ -308,10 +308,19 @@ def create_app(core: Core | None = None) -> FastAPI:
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PATCH", "DELETE"],
                            allow_headers=["Authorization", "Content-Type", "X-Cihaz-Kimligi"])
 
+    def client_ip(request: Request) -> str:
+        """İstemci IP'si. Yerel tünelin (cloudflared) arkasında bütün istekler 127.0.0.1'den gelir; o zaman gerçek
+        adres tünelin başlığından alınır (başlığa yalnızca yerel bağlantıda güvenilir)."""
+        ip = request.client.host if request.client else "?"
+        if ip in ("127.0.0.1", "::1"):
+            fwd = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "")
+            ip = fwd.split(",")[0].strip() or ip
+        return ip
+
     def limit(name: str):
         def dep(request: Request, c: Core = Depends(get_core)):
             n, window = LIMITS[name]
-            ip = request.client.host if request.client else "?"
+            ip = client_ip(request)
             if not c.limiter.allow(f"{name}:{ip}", n, window):
                 raise HTTPException(429, "Çok fazla istek. Lütfen biraz sonra tekrar deneyin.")
         return dep
@@ -522,6 +531,21 @@ def create_app(core: Core | None = None) -> FastAPI:
         if not c.store.send_message(t.id, "merkez", req.metin, yazan=user):
             raise HTTPException(422, "Mesaj boş olamaz.")
         return _thread(c.store, t)
+
+    # Uygulamanın web sürümü (mobile/ → npx expo export -p web): HUMAID_WEB_DIR verilirse aynı adresten sunulur;
+    # böylece tek bir bağlantı (ör. tünel) hem uygulamayı hem API'yi açar. Bilinmeyen yol → index.html (tek sayfa).
+    web_dir = os.environ.get("HUMAID_WEB_DIR", "")
+    if web_dir and os.path.isdir(web_dir):
+        root = os.path.realpath(web_dir)
+
+        @app.get("/{path:path}", include_in_schema=False)
+        def web_app(path: str):
+            if path.startswith("api/"):
+                raise HTTPException(404, "Böyle bir API ucu yok.")
+            file = os.path.realpath(os.path.join(root, path))
+            if path and file.startswith(root + os.sep) and os.path.isfile(file):
+                return FileResponse(file)
+            return FileResponse(os.path.join(root, "index.html"))
 
     return app
 

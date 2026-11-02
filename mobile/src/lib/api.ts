@@ -104,7 +104,10 @@ const PORT = (Constants.expoConfig?.extra as { apiPort?: number } | undefined)?.
 /** Geliştirmede API, Expo sunucusunu çalıştıran bilgisayarda: telefon o bilgisayarın IP'sini zaten biliyor. */
 export function defaultApiUrl(): string {
   if (Platform.OS === "web" && typeof window !== "undefined") {
-    return `${window.location.protocol}//${window.location.hostname}:${PORT}`;
+    // Geliştirmede (Expo, 8081) API ayrı portta; derlenmiş web sürümünü API kendisi sunar (aynı adres, ör. tünel)
+    return window.location.port === "8081"
+      ? `${window.location.protocol}//${window.location.hostname}:${PORT}`
+      : window.location.origin;
   }
   const host = Constants.expoConfig?.hostUri?.split(":")[0];
   return `http://${host || "127.0.0.1"}:${PORT}`;
