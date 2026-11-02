@@ -1,4 +1,4 @@
-// Ana sayfa: ne olduğunu ve nerede olduğunu yaz (hızlı seçimlerle yardımlı) → kontrol ekranı.
+// Ana sayfa: ne olduğunu ve nerede olduğunu yaz (en acil 4 durum için hızlı ekle; sesli mesaj) → kontrol ekranı.
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Link, router } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -12,26 +12,26 @@ import OfflineOptions from "@/components/OfflineOptions";
 import { Banner, Button, type IconName } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { useDraft } from "@/lib/draft";
+import { LANGS, useT } from "@/lib/i18n";
 import { useQueue } from "@/lib/queue";
 import { APP_NAME, C, F } from "@/lib/theme";
 
 const MAX = 600;
 
-// Yazmakta zorlanan kullanıcı için hazır cümleler (mesaja eklenir; konum yine kullanıcıdan)
+// Yalnızca en acil durumlar için hazır cümleler (mesaja eklenir; konum yine kullanıcıdan). Cümle her dilde Türkçe
+// eklenir: ekipler ve Türkçe model okuyabilsin (etiket kullanıcının dilinde).
 const QUICK: { label: string; icon: IconName; text: string }[] = [
   { label: "Enkaz altında", icon: "construct", text: "Enkaz altında kalan var, ses geliyor." },
   { label: "Yaralı / hasta", icon: "medkit", text: "Yaralı / hasta var, sağlık ekibi lazım." },
   { label: "Yangın", icon: "flame", text: "Yangın var, itfaiye lazım." },
   { label: "Sel / su baskını", icon: "thunderstorm", text: "Su baskını var, mahsur kaldık." },
-  { label: "Su / gıda", icon: "water", text: "Su ve gıda ihtiyacı var." },
-  { label: "Barınma", icon: "home", text: "Çadır ve battaniye ihtiyacı var." },
-  { label: "Kayıp kişi", icon: "search", text: "Yakınımdan haber alamıyorum." },
-  { label: "Elektrik", icon: "flash", text: "Elektrik yok, jeneratör / şarj lazım." },
-  { label: "Güvenlik", icon: "shield-checkmark", text: "Güvenlik sorunu var, yağma oluyor." },
 ];
 
 export default function Ana() {
   const insets = useSafeAreaInsets();
+  const { t, lang, setLang, rtl } = useT();
+  const section = [x.section, rtl && x.sectionRtl];       // Arapçada harf aralığı harflerin birleşmesini bozar
+  const nextLang = LANGS[(LANGS.findIndex((l) => l.code === lang) + 1) % LANGS.length];
   const { draft, update } = useDraft();
   const [mesaj, setMesaj] = useState(draft.mesaj);
   const [busy, setBusy] = useState(false);
@@ -69,7 +69,7 @@ export default function Ana() {
   const devam = async () => {
     const m = mesaj.trim();
     if (m.length < 10) {
-      setErr("Lütfen ne olduğunu ve nerede olduğunuzu biraz daha ayrıntılı yazın.");
+      setErr(t("Lütfen ne olduğunu ve nerede olduğunuzu biraz daha ayrıntılı yazın."));
       return;
     }
     setErr("");
@@ -85,7 +85,7 @@ export default function Ana() {
         Keyboard.dismiss();
         setOffline(true);
         setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 250);
-      } else setErr(e instanceof ApiError ? e.message : "Beklenmeyen bir hata oluştu.");
+      } else setErr(e instanceof ApiError ? e.message : t("Beklenmeyen bir hata oluştu."));
     } finally {
       setBusy(false);
     }
@@ -99,6 +99,14 @@ export default function Ana() {
         <View style={x.brand}>
           <View style={x.mark}><Ionicons name="pulse" size={22} color="#fff" /></View>
           <Text style={x.brandName}>{APP_NAME}</Text>
+          <View style={{ flex: 1 }} />
+          {/* Dil: her dokunuş sıradaki dile geçer (Türkçe → English → العربية) */}
+          <Pressable onPress={() => setLang(nextLang.code)} accessibilityRole="button" hitSlop={8}
+                     accessibilityLabel={`${t("Dil")}: ${LANGS.find((l) => l.code === lang)?.label}`}
+                     style={x.lang}>
+            <Ionicons name="language" size={18} color={C.text} />
+            <Text style={x.langText}>{LANGS.find((l) => l.code === lang)?.label}</Text>
+          </Pressable>
         </View>
       </View>
 
@@ -107,8 +115,8 @@ export default function Ana() {
         {queue.sent.length ? (
           <Pressable onPress={() => { queue.clearSent(); router.push("/taleplerim"); }} accessibilityRole="button">
             <Banner kind="ok">
-              {`Bekleyen ${queue.sent.length > 1 ? "talepleriniz" : "talebiniz"} gönderildi: ${queue.sent.join(", ")}. `
-                + "Durumu görmek için dokunun."}
+              {t("Bekleyen talepleriniz gönderildi: {kodlar}. Durumu görmek için dokunun.",
+                 { kodlar: queue.sent.join(", ") })}
             </Banner>
           </Pressable>
         ) : null}
@@ -116,50 +124,31 @@ export default function Ana() {
           <View style={x.pending}>
             <Ionicons name="time-outline" size={22} color={C.info} />
             <Text style={x.pendingText}>
-              {queue.items.length} talep gönderilmeyi bekliyor. İnternet gelince otomatik gönderilecek.
+              {t("{n} talep gönderilmeyi bekliyor. İnternet gelince otomatik gönderilecek.",
+                 { n: queue.items.length })}
             </Text>
             <Pressable onPress={queue.flush} accessibilityRole="button" hitSlop={8}>
-              <Text style={x.pendingBtn}>{queue.flushing ? "Deneniyor…" : "Şimdi dene"}</Text>
+              <Text style={x.pendingBtn}>{queue.flushing ? t("Deneniyor…") : t("Şimdi dene")}</Text>
             </Pressable>
           </View>
         ) : null}
 
-        {/* 112 */}
+        {/* 112: tek satır, her zaman en üstte */}
         <Pressable style={x.call} onPress={() => Linking.openURL("tel:112")} accessibilityRole="button"
-                   accessibilityLabel="Hayati tehlike varsa 112'yi arayın">
-          <View style={x.callIcon}><Ionicons name="call" size={22} color={C.primary} /></View>
-          <View style={{ flex: 1 }}>
-            <Text style={x.callTitle}>Hayati tehlike mi var?</Text>
-            <Text style={x.callText}>Önce 112 Acil Çağrı’yı arayın</Text>
-          </View>
-          <View style={x.callPill}><Text style={x.callPillText}>112</Text></View>
+                   accessibilityLabel={t("Hayati tehlike varsa 112'yi arayın")}>
+          <Ionicons name="call" size={20} color={C.primaryDark} />
+          <Text style={x.callTitle}>{t("Hayati tehlike varsa önce 112")}</Text>
+          <View style={x.callPill}><Text style={x.callPillText}>{t("112’yi ara")}</Text></View>
         </Pressable>
 
-        {/* Hızlı seçim */}
-        <Text style={x.section}>Ne oldu?</Text>
-        <View style={x.grid}>
-          {QUICK.map((q) => {
-            const on = mesaj.includes(q.text);
-            return (
-              <Pressable key={q.label} onPress={() => toggleQuick(q.text)} accessibilityRole="button"
-                         accessibilityState={{ selected: on }}
-                         accessibilityLabel={on ? `${q.label}: mesajdan çıkar` : `${q.label}: mesaja ekle`}
-                         style={({ pressed }) => [x.quick, on && x.quickOn, pressed && { opacity: 0.8 }]}>
-                <Ionicons name={q.icon} size={22} color={on ? "#fff" : C.primary} />
-                <Text style={[x.quickText, on && { color: "#fff" }]}>{q.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {/* Mesaj */}
+        {/* Mesaj: uygulamanın asıl işi, ekranın en görünür yerinde */}
         <View style={x.labelRow} onLayout={(e) => { inputY.current = e.nativeEvent.layout.y; }}>
-          <Text style={x.section} nativeID="mesajLabel">Mesajınız</Text>
+          <Text style={x.title} nativeID="mesajLabel">{t("Ne oldu, neredesiniz?")}</Text>
           <Text style={x.counter}>{mesaj.length}/{MAX}</Text>
         </View>
         <TextInput
           accessibilityLabelledBy="mesajLabel"
-          accessibilityLabel="Mesajınız"
+          accessibilityLabel={t("Ne oldu, neredesiniz?")}
           style={x.input}
           value={mesaj}
           onChangeText={(t) => { setMesaj(t); setErr(""); setQueued(false); }}
@@ -167,33 +156,80 @@ export default function Ana() {
           multiline
           maxLength={MAX}
           textAlignVertical="top"
-          placeholder="Örnek: Antakya Cumhuriyet Mahallesi 5. Sokak'ta enkaz altında 2 kişi var, ses geliyor."
+          placeholder={t("Örnek: Antakya Cumhuriyet Mahallesi 5. Sokak'ta enkaz altında 2 kişi var, ses geliyor.")}
           placeholderTextColor="#94A3B8"
         />
-        <View style={x.tips}>
-          <View style={x.tip}><Ionicons name="location-outline" size={18} color={C.muted} />
-            <Text style={x.tipText}>İl, ilçe, mahalle ve sokak yazın; sonraki adımda GPS ile de ekleyebilirsiniz.</Text></View>
-          <View style={x.tip}><Ionicons name="mic-outline" size={18} color={C.muted} />
-            <Text style={x.tipText}>Yazamıyorsanız klavyedeki mikrofonla konuşarak yazdırabilirsiniz.</Text></View>
-        </View>
 
         {/* Uyarılar mesaj kutusunun hemen altında: alt şeride konunca kutuyu kapatıyorlardı */}
         {err ? <Banner kind="warn">{err}</Banner> : null}
         {queued ? (
-          <Banner kind="ok">Talebiniz telefonunuza kaydedildi. İnternet gelince otomatik gönderilecek.</Banner>
+          <Banner kind="ok">{t("Talebiniz telefonunuza kaydedildi. İnternet gelince otomatik gönderilecek.")}</Banner>
         ) : null}
         {offline ? (
           <OfflineOptions mesaj={mesaj.trim()} konum={null} adres={null}
                           onQueued={() => { setOffline(false); setQueued(true); setMesaj(""); }} />
         ) : null}
 
+        {/* Yazmak yerine konuşarak: sesli mesaj (görevli dinler) */}
+        <Pressable onPress={() => router.push("/sesli")} accessibilityRole="button"
+                   style={({ pressed }) => [x.voice, pressed && { opacity: 0.85 }]}>
+          <Ionicons name="mic" size={22} color={C.primary} />
+          <Text style={x.voiceText}>{t("Yazmak yerine sesli mesaj gönderin")}</Text>
+          <Ionicons name="chevron-forward" size={20} color={C.muted} />
+        </Pressable>
+
+        {/* Hızlı ekle: dokununca hazır cümle mesaja eklenir, ikinci dokunuşta çıkar */}
+        <Text style={section}>{t("Hızlı ekle")}</Text>
+        <View style={x.chips}>
+          {QUICK.map((q) => {
+            const on = mesaj.includes(q.text);
+            return (
+              <Pressable key={q.label} onPress={() => toggleQuick(q.text)} accessibilityRole="button"
+                         accessibilityState={{ selected: on }}
+                         accessibilityLabel={`${t(q.label)}: ${on ? t("mesajdan çıkar") : t("mesaja ekle")}`}
+                         style={({ pressed }) => [x.chip, on && x.chipOn, pressed && { opacity: 0.8 }]}>
+                <Ionicons name={on ? "checkmark" : q.icon} size={16} color={on ? "#fff" : C.primary} />
+                <Text style={[x.chipText, on && { color: "#fff" }]}>{t(q.label)}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <View style={x.tip}><Ionicons name="mic-outline" size={18} color={C.muted} />
+          <Text style={x.tipText}>
+            {t("Yeri de yazın (il, ilçe, mahalle). Klavyedeki mikrofonla konuşarak da yazabilirsiniz.")}
+          </Text>
+        </View>
+
+        {/* Yazamayacak durumdakiler için: tek dokunuşla SOS ve enkaz düdüğü */}
+        <Text style={section}>{t("Yazamıyor musunuz?")}</Text>
+        <View style={x.emergency}>
+          <Pressable onPress={() => router.push("/sos")} accessibilityRole="button"
+                     accessibilityLabel={t("SOS: tek dokunuşla acil yardım çağrısı")}
+                     style={({ pressed }) => [x.emBtn, x.sosBtn, pressed && { opacity: 0.85 }]}>
+            <Ionicons name="alert-circle" size={26} color="#fff" />
+            <View style={{ flex: 1 }}>
+              <Text style={x.emTitle}>SOS</Text>
+              <Text style={x.emText}>{t("Tek dokunuşla çağrı")}</Text>
+            </View>
+          </Pressable>
+          <Pressable onPress={() => router.push("/duduk")} accessibilityRole="button"
+                     accessibilityLabel={t("Enkaz düdüğü: ses çıkar")}
+                     style={({ pressed }) => [x.emBtn, x.whistleBtn, pressed && { opacity: 0.85 }]}>
+            <Ionicons name="megaphone" size={26} color="#fff" />
+            <View style={{ flex: 1 }}>
+              <Text style={x.emTitle}>{t("Düdük")}</Text>
+              <Text style={x.emText}>{t("Enkazda ses çıkar")}</Text>
+            </View>
+          </Pressable>
+        </View>
+
         {/* Taleplerim */}
         <Link href="/taleplerim" asChild>
           <Pressable style={x.row} accessibilityRole="link">
             <Ionicons name="document-text-outline" size={24} color={C.text} />
             <View style={{ flex: 1 }}>
-              <Text style={x.rowTitle}>Taleplerim</Text>
-              <Text style={x.rowText}>Gönderdiğiniz taleplerin durumu</Text>
+              <Text style={x.rowTitle}>{t("Taleplerim")}</Text>
+              <Text style={x.rowText}>{t("Gönderdiğiniz taleplerin durumu")}</Text>
             </View>
             <Ionicons name="chevron-forward" size={22} color={C.muted} />
           </Pressable>
@@ -202,19 +238,19 @@ export default function Ana() {
           <Pressable style={x.row} accessibilityRole="link">
             <Ionicons name="settings-outline" size={24} color={C.text} />
             <View style={{ flex: 1 }}>
-              <Text style={x.rowTitle}>Ayarlar</Text>
-              <Text style={x.rowText}>Acil durum SMS numarası, gizlilik</Text>
+              <Text style={x.rowTitle}>{t("Ayarlar")}</Text>
+              <Text style={x.rowText}>{t("SMS numarası, geri aranma, dil, gizlilik")}</Text>
             </View>
             <Ionicons name="chevron-forward" size={22} color={C.muted} />
           </Pressable>
         </Link>
 
-        <Text style={x.foot}>Araştırma demosudur: talepler gerçek bir kuruma iletilmez.</Text>
+        <Text style={x.foot}>{t("Araştırma demosudur: talepler gerçek bir kuruma iletilmez.")}</Text>
       </ScrollView>
 
       {/* Sabit alt şerit: Devam her zaman görünür; klavye açılınca klavyenin üstüne çıkar */}
       <View style={[x.footer, { paddingBottom: keyboard ? 10 : Math.max(insets.bottom, 12) }]}>
-        <Button title="Devam" icon="arrow-forward" onPress={devam} loading={busy} />
+        <Button title={t("Devam")} icon="arrow-forward" onPress={devam} loading={busy} />
       </View>
     </KeyboardAvoidingView>
   );
@@ -227,7 +263,7 @@ const x = StyleSheet.create({
   },
   pendingText: { flex: 1, fontSize: F.small, color: C.info, fontWeight: "600", lineHeight: 20 },
   pendingBtn: { fontSize: F.small, color: C.info, fontWeight: "800", textDecorationLine: "underline" },
-  page: { padding: 20, paddingTop: 14, gap: 14, maxWidth: 640, width: "100%", alignSelf: "center", paddingBottom: 24 },
+  page: { padding: 20, paddingTop: 14, gap: 12, maxWidth: 640, width: "100%", alignSelf: "center", paddingBottom: 24 },
   topBar: {
     backgroundColor: C.surface, paddingHorizontal: 20, paddingBottom: 10, borderBottomWidth: 1,
     borderBottomColor: C.border,
@@ -239,29 +275,45 @@ const x = StyleSheet.create({
   mark: { width: 36, height: 36, borderRadius: 10, backgroundColor: C.primary, alignItems: "center", justifyContent: "center" },
   brandName: { fontSize: 22, fontWeight: "800", color: C.text, letterSpacing: 0.3 },
   call: {
-    flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: C.dangerBg, borderRadius: 16, padding: 14,
-    borderWidth: 1, borderColor: "#FECACA",
+    flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: C.dangerBg, borderRadius: 14,
+    paddingVertical: 10, paddingHorizontal: 14, borderWidth: 1, borderColor: "#FECACA",
   },
-  callIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" },
-  callTitle: { fontSize: F.body, fontWeight: "800", color: C.primaryDark },
-  callText: { fontSize: F.small, color: C.primaryDark },
-  callPill: { backgroundColor: C.primary, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 },
-  callPillText: { color: "#fff", fontSize: F.body, fontWeight: "800" },
-  section: { fontSize: F.body, fontWeight: "800", color: C.text, marginTop: 6 },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  quick: {
-    width: "31%", flexGrow: 1, minHeight: 78, borderRadius: 14, borderWidth: 1.5, borderColor: C.border,
-    backgroundColor: C.bg, alignItems: "center", justifyContent: "center", gap: 6, padding: 8,
+  callTitle: { flex: 1, fontSize: F.small, fontWeight: "800", color: C.primaryDark },
+  callPill: { backgroundColor: C.primary, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 },
+  callPillText: { color: "#fff", fontSize: F.small, fontWeight: "800" },
+  title: { fontSize: F.h3, fontWeight: "800", color: C.text },
+  emergency: { flexDirection: "row", gap: 10 },
+  emBtn: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 14, padding: 12, minHeight: 64 },
+  sosBtn: { backgroundColor: C.primary },
+  whistleBtn: { backgroundColor: "#0F172A" },
+  emTitle: { color: "#fff", fontSize: F.body, fontWeight: "900", letterSpacing: 0.5 },
+  emText: { color: "#F1F5F9", fontSize: 12, fontWeight: "600" },
+  section: { fontSize: F.small, fontWeight: "800", color: C.muted, marginTop: 4, textTransform: "uppercase",
+             letterSpacing: 0.6 },
+  sectionRtl: { letterSpacing: 0, textTransform: "none", fontSize: F.body },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  voice: {
+    flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: C.bg, borderRadius: 14, padding: 12,
+    borderWidth: 1.5, borderColor: C.border,
   },
-  quickOn: { backgroundColor: C.primary, borderColor: C.primary },
-  quickText: { fontSize: F.small, fontWeight: "700", color: C.text, textAlign: "center" },
+  voiceText: { flex: 1, fontSize: F.small, fontWeight: "700", color: C.text },
+  lang: {
+    flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: C.border, borderRadius: 999,
+    paddingHorizontal: 10, paddingVertical: 6, backgroundColor: C.bg,
+  },
+  langText: { fontSize: 13, fontWeight: "700", color: C.text },
+  chip: {
+    flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 999, borderWidth: 1.5, borderColor: C.border,
+    backgroundColor: C.bg, paddingVertical: 7, paddingHorizontal: 10,
+  },
+  chipOn: { backgroundColor: C.primary, borderColor: C.primary },
+  chipText: { fontSize: 14, fontWeight: "700", color: C.text },
   labelRow: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between" },
   counter: { fontSize: 13, color: C.muted },
   input: {
-    minHeight: 140, backgroundColor: C.bg, borderWidth: 1.5, borderColor: C.border, borderRadius: 14, padding: 14,
+    minHeight: 120, backgroundColor: C.bg, borderWidth: 1.5, borderColor: C.border, borderRadius: 14, padding: 14,
     fontSize: F.body, color: C.text, lineHeight: 25,
   },
-  tips: { gap: 6 },
   tip: { flexDirection: "row", gap: 8, alignItems: "flex-start" },
   tipText: { flex: 1, fontSize: F.small, color: C.muted, lineHeight: 21 },
   row: {

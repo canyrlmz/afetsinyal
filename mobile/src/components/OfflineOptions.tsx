@@ -7,6 +7,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { Banner, Button } from "@/components/ui";
 import type { AdresSecimi, Konum } from "@/lib/api";
 import { quickGps } from "@/lib/gps";
+import { useT } from "@/lib/i18n";
 import { useQueue } from "@/lib/queue";
 import { getSmsLine, openSms, smsBody } from "@/lib/sms";
 import { C, F } from "@/lib/theme";
@@ -18,6 +19,7 @@ export default function OfflineOptions({ mesaj, konum, adres, onQueued }: {
   onQueued: () => void;
 }) {
   const { enqueue } = useQueue();
+  const { t } = useT();
   const [busy, setBusy] = useState<"" | "kuyruk" | "sms">("");
   const [note, setNote] = useState("");
   const [line, setLine] = useState("");
@@ -37,28 +39,29 @@ export default function OfflineOptions({ mesaj, konum, adres, onQueued }: {
     setBusy("sms");
     const ok = await openSms(smsBody(mesaj, konum ?? (await quickGps())), line);
     setBusy("");
-    if (!ok) setNote("Bu cihazda SMS uygulaması açılamadı.");
+    if (!ok) setNote(t("Bu cihazda SMS uygulaması açılamadı."));
   };
 
   return (
     <View style={x.box} accessibilityRole="alert">
       <View style={x.head}>
         <Ionicons name="cloud-offline" size={24} color={C.warn} />
-        <Text style={x.title}>İnternet bağlantısı yok</Text>
+        <Text style={x.title}>{t("İnternet bağlantısı yok")}</Text>
       </View>
       <Text style={x.text}>
-        Talebiniz kaybolmaz. Telefonunuza kaydedip bağlantı gelince otomatik gönderebilir ya da SMS ile
-        iletebilirsiniz. Bulunduğunuz yer GPS ile eklenir (internet gerekmez).
+        {t("Talebiniz kaybolmaz. Telefonunuza kaydedip bağlantı gelince otomatik gönderebilir ya da SMS ile "
+           + "iletebilirsiniz. Bulunduğunuz yer GPS ile eklenir (internet gerekmez).")}
       </Text>
-      <Button title="Bağlantı gelince otomatik gönder" icon="time-outline" onPress={queue} loading={busy === "kuyruk"}
+      <Button title={t("Bağlantı gelince otomatik gönder")} icon="time-outline" onPress={queue}
+              loading={busy === "kuyruk"}
               disabled={busy === "sms"} />
-      <Button title="SMS ile gönder" icon="chatbox-ellipses-outline" variant="secondary" onPress={sms}
+      <Button title={t("SMS ile gönder")} icon="chatbox-ellipses-outline" variant="secondary" onPress={sms}
               loading={busy === "sms"} disabled={busy === "kuyruk"} />
       <Text style={x.hint}>
         {line
-          ? `SMS koordinasyon hattına (${line}) gider ve otomatik talebe dönüşür.`
-          : "Koordinasyon SMS hattı ayarlanmamış: SMS uygulamasında alıcıyı siz seçin (ör. bir yakınınız). "
-            + "Hat numarası Taleplerim → Ayarlar'dan girilir."}
+          ? t("SMS koordinasyon hattına ({line}) gider ve otomatik talebe dönüşür.", { line })
+          : t("Koordinasyon SMS hattı ayarlanmamış: SMS uygulamasında alıcıyı siz seçin (ör. bir yakınınız). "
+              + "Hat numarası Ayarlar’dan girilir.")}
       </Text>
       {note ? <Banner kind="warn">{note}</Banner> : null}
     </View>

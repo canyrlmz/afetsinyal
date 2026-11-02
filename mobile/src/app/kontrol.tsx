@@ -4,15 +4,18 @@ import { Redirect, router } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
+import CallBackCard from "@/components/CallBackCard";
 import MapPicker from "@/components/MapPicker";
 import { TURKEY } from "@/components/mapHtml";
 import { Banner, Button, Card, Chip } from "@/components/ui";
 import { api, ApiError, type AdresSecimi, type Konum } from "@/lib/api";
 import { useDraft } from "@/lib/draft";
+import { useT } from "@/lib/i18n";
 import { ILLER } from "@/lib/iller";
 import { addSaved } from "@/lib/saved";
 import OfflineOptions from "@/components/OfflineOptions";
 import { quickGps } from "@/lib/gps";
+import { phoneForRequest } from "@/lib/phone";
 import { C, F, PRIORITY_COLOR } from "@/lib/theme";
 import { st } from "@/components/styles";
 
@@ -20,6 +23,7 @@ const ZOOM: Record<string, number> = { sokak: 17, mahalle: 15, semt: 15, gps: 16
 
 export default function Kontrol() {
   const { draft, update, reset } = useDraft();
+  const { t } = useT();
   const [busy, setBusy] = useState<"" | "gps" | "pin" | "send">("");
   const [err, setErr] = useState("");
   const [offline, setOffline] = useState(false);
@@ -37,8 +41,8 @@ export default function Kontrol() {
       update({ analiz, konum, adres });
     } catch (e) {
       setErr(e instanceof ApiError && e.status === 422
-        ? "Bu konum Türkiye sınırları dışında görünüyor. Lütfen haritada yerinizi işaretleyin."
-        : e instanceof ApiError ? e.message : "Konum güncellenemedi.");
+        ? t("Bu konum Türkiye sınırları dışında görünüyor. Lütfen haritada yerinizi işaretleyin.")
+        : e instanceof ApiError ? e.message : t("Konum güncellenemedi."));
     } finally {
       setBusy("");
     }
@@ -48,7 +52,7 @@ export default function Kontrol() {
     setErr("");
     const perm = await Location.requestForegroundPermissionsAsync();
     if (perm.status !== "granted") {
-      setErr("Konum izni verilmedi. Haritada yerinize dokunarak işaretleyebilirsiniz.");
+      setErr(t("Konum izni verilmedi. Haritada yerinize dokunarak işaretleyebilirsiniz."));
       return;
     }
     setBusy("gps");
@@ -57,7 +61,7 @@ export default function Kontrol() {
       await reanalyze({ lat: pos.coords.latitude, lon: pos.coords.longitude, kaynak: "gps" }, null, "gps");
     } catch {
       setBusy("");
-      setErr("Konum alınamadı. Haritada yerinize dokunarak işaretleyebilirsiniz.");
+      setErr(t("Konum alınamadı. Haritada yerinize dokunarak işaretleyebilirsiniz."));
     }
   };
 
@@ -96,13 +100,14 @@ export default function Kontrol() {
       const sonuc = await api.create({
         mesaj: draft.mesaj, konum: draft.konum ?? undefined, adres: draft.adres ?? undefined,
         cihaz_konumu: draft.konum ? undefined : draft.cihazKonumu ?? undefined,
+        telefon: await phoneForRequest(),
       });
       await addSaved({ kod: sonuc.kod, zaman: Date.now(), ozet: a.adres || draft.mesaj.slice(0, 60) });
       update({ sonuc });
       router.replace("/tamam");
     } catch (e) {
       if (e instanceof ApiError && e.status === 0) setOffline(true);      // bağlantı koptu: kuyruk / SMS
-      else setErr(e instanceof ApiError ? e.message : "Talep gönderilemedi.");
+      else setErr(e instanceof ApiError ? e.message : t("Talep gönderilemedi."));
     } finally {
       setBusy("");
     }
@@ -116,64 +121,68 @@ export default function Kontrol() {
 
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={st.page} keyboardShouldPersistTaps="handled">
-      <Card title="Konumunuz">
+      <Card title={t("Konumunuz")}>
         {a.adres ? <Text style={x.place}>{a.adres}</Text> : null}
         {a.konum_duzeyi === "gps" || a.konum_duzeyi === "harita" ? (
-          <Banner kind="ok">Yeriniz işaretlendi. Gerekirse iğneyi sürükleyerek düzeltebilirsiniz.</Banner>
+          <Banner kind="ok">{t("Yeriniz işaretlendi. Gerekirse iğneyi sürükleyerek düzeltebilirsiniz.")}</Banner>
         ) : a.konum_kesin ? (
-          <Text style={st.hint}>Mesajınızdaki adrese göre bulundu. Yanlışsa haritada doğru yere dokunun.</Text>
+          <Text style={st.hint}>{t("Mesajınızdaki adrese göre bulundu. Yanlışsa haritada doğru yere dokunun.")}</Text>
         ) : a.lat !== null ? (
           <Banner kind="warn">
-            Tam adresiniz bulunamadı, {a.konum_duzeyi} merkezi gösteriliyor. Ekiplerin sizi bulabilmesi için
-            konumunuzu paylaşın veya haritada yerinize dokunun.
+            {t("Tam adresiniz bulunamadı, {duzey} merkezi gösteriliyor. Ekiplerin sizi bulabilmesi için "
+               + "konumunuzu paylaşın veya haritada yerinize dokunun.", { duzey: a.konum_duzeyi })}
           </Banner>
         ) : (
-          <Banner kind="warn">Mesajınızda konum bulunamadı. Konumunuzu paylaşın veya haritada yerinize dokunun.</Banner>
+          <Banner kind="warn">
+            {t("Mesajınızda konum bulunamadı. Konumunuzu paylaşın veya haritada yerinize dokunun.")}
+          </Banner>
         )}
 
         {a.gonderen_uzakta && draft.cihazKonumu && !draft.konum ? (
           <View style={x.who} accessibilityRole="alert">
-            <Text style={x.whoTitle}>Talep kimin için?</Text>
+            <Text style={x.whoTitle}>{t("Talep kimin için?")}</Text>
             <Text style={x.body}>
-              Mesajınızda <Text style={{ fontWeight: "800" }}>{a.adres}</Text> yazıyor, ama şu an başka bir
-              yerdesiniz.
+              {t("Mesajınızda yazan yer:")} <Text style={{ fontWeight: "800" }}>{a.adres}</Text>.{" "}
+              {t("Şu an başka bir yerdesiniz.")}
             </Text>
-            <Button title="Mesajdaki yer (başkası için)" icon="people-outline" variant="secondary"
+            <Button title={t("Mesajdaki yer (başkası için)")} icon="people-outline" variant="secondary"
                     onPress={() => update({ analiz: { ...a, gonderen_uzakta: false, notlar: [] } })} />
-            <Button title="Bulunduğum yer (GPS)" icon="locate-outline" variant="secondary"
+            <Button title={t("Bulunduğum yer (GPS)")} icon="locate-outline" variant="secondary"
                     onPress={() => reanalyze(draft.cihazKonumu, null, "gps")} />
           </View>
         ) : (
           a.notlar?.map((n) => <Banner key={n} kind="info">{n}</Banner>)
         )}
-        <Button title="Konumumu kullan (GPS)" icon="locate" onPress={takeGps} loading={busy === "gps"}
+        <Button title={t("Konumumu kullan (GPS)")} icon="locate" onPress={takeGps} loading={busy === "gps"}
                 variant={a.konum_kesin ? "secondary" : "primary"} />
         <MapPicker
           lat={center.lat} lon={center.lon} zoom={center.zoom} showPin={a.lat !== null} height={280}
           onPick={(lat, lon) => reanalyze({ lat, lon, kaynak: "harita" }, null, "pin")}
         />
-        {busy === "pin" ? <Text style={st.hint}>İşaretlediğiniz yerin adresi bulunuyor…</Text> : null}
+        {busy === "pin" ? <Text style={st.hint}>{t("İşaretlediğiniz yerin adresi bulunuyor…")}</Text> : null}
         <Pressable onPress={() => setIlModal(true)} accessibilityRole="button" hitSlop={8}>
-          <Text style={x.link}>Haritayı kullanamıyorum: il / ilçe seç</Text>
+          <Text style={x.link}>{t("Haritayı kullanamıyorum: il / ilçe seç")}</Text>
         </Pressable>
       </Card>
 
-      <Card title="İhtiyacınız">
+      <Card title={t("İhtiyacınız")}>
         <View style={x.row}>
           {a.ihtiyaclar.map((n) => <Chip key={n} label={n} />)}
           {!review ? <Chip label={a.oncelik} color={PRIORITY_COLOR[a.oncelik]} /> : null}
         </View>
         <Text style={x.body}>
           {review
-            ? "Mesajınızı bir görevli okuyup ilgili ekibe yönlendirecek."
-            : <>Yönlendirilecek birim: <Text style={{ fontWeight: "800" }}>{a.birim}</Text>
-                {a.diger_birimler.length ? ` (ayrıca ${a.diger_birimler.join(", ")})` : ""}</>}
+            ? t("Mesajınızı bir görevli okuyup ilgili ekibe yönlendirecek.")
+            : <>{t("Yönlendirilecek birim:")} <Text style={{ fontWeight: "800" }}>{a.birim}</Text>
+                {a.diger_birimler.length ? ` (${t("ayrıca")} ${a.diger_birimler.join(", ")})` : ""}</>}
         </Text>
       </Card>
 
-      <Card title="Mesajınız">
+      <Card title={t("Mesajınız")}>
         <Text style={x.quote}>{draft.mesaj}</Text>
       </Card>
+
+      <CallBackCard />
 
       {err ? <Banner kind="warn">{err}</Banner> : null}
       {offline ? (
@@ -185,18 +194,18 @@ export default function Kontrol() {
           onQueued={() => { reset(); router.replace("/"); }}
         />
       ) : null}
-      <Button title="Yardım talebini gönder" icon="send" onPress={send} loading={busy === "send"}
+      <Button title={t("Yardım talebini gönder")} icon="send" onPress={send} loading={busy === "send"}
               disabled={!hasPlace || (busy !== "" && busy !== "send")} />
       {!hasPlace ? <Text style={[st.hint, { textAlign: "center" }]}>
-        Göndermek için konumunuzu paylaşın, haritada işaretleyin veya il seçin.</Text> : null}
+        {t("Göndermek için konumunuzu paylaşın, haritada işaretleyin veya il seçin.")}</Text> : null}
       <Text style={x.legal}>
-        Asılsız ihbar, gerçekten yardım bekleyenlerin önüne geçer ve yasal yaptırıma tabidir.
+        {t("Asılsız ihbar, gerçekten yardım bekleyenlerin önüne geçer ve yasal yaptırıma tabidir.")}
       </Text>
-      <Button title="Mesajı değiştir" variant="secondary" onPress={() => router.back()} />
+      <Button title={t("Mesajı değiştir")} variant="secondary" onPress={() => router.back()} />
 
       <Modal visible={ilModal} animationType="slide" onRequestClose={() => setIlModal(false)}>
         <View style={x.modal}>
-          <Text style={st.h1}>Neredesiniz?</Text>
+          <Text style={st.h1}>{t("Neredesiniz?")}</Text>
           {!il ? (
             <FlatList
               data={ILLER}
@@ -210,18 +219,18 @@ export default function Kontrol() {
           ) : (
             <View style={{ gap: 12 }}>
               <Text style={x.place}>{il}</Text>
-              <TextInput style={x.field} placeholder="İlçe (ör. Defne)" value={ilce} onChangeText={setIlce}
+              <TextInput style={x.field} placeholder={t("İlçe (ör. Defne)")} value={ilce} onChangeText={setIlce}
                          placeholderTextColor="#94A3B8" />
-              <TextInput style={x.field} placeholder="Mahalle, sokak, bina (isteğe bağlı)" value={detay}
+              <TextInput style={x.field} placeholder={t("Mahalle, sokak, bina (isteğe bağlı)")} value={detay}
                          onChangeText={setDetay} placeholderTextColor="#94A3B8" />
-              <Button title="Konumu kaydet" onPress={async () => {
+              <Button title={t("Konumu kaydet")} onPress={async () => {
                 setIlModal(false);
                 await reanalyze(null, { il, ilce: ilce.trim(), detay: detay.trim() }, "pin");
               }} />
-              <Button title="Başka il seç" variant="secondary" onPress={() => setIl("")} />
+              <Button title={t("Başka il seç")} variant="secondary" onPress={() => setIl("")} />
             </View>
           )}
-          <Button title="Kapat" variant="secondary" onPress={() => setIlModal(false)} />
+          <Button title={t("Kapat")} variant="secondary" onPress={() => setIlModal(false)} />
         </View>
       </Modal>
     </ScrollView>

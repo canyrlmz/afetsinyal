@@ -1,11 +1,13 @@
 // Web: aynı Leaflet sayfası iframe içinde (react-native-webview web'i desteklemez).
 import { useEffect, useMemo, useRef } from "react";
 
+import { useT } from "@/lib/i18n";
 import { C } from "@/lib/theme";
 import { mapHtml } from "./mapHtml";
 import type { MapPickerProps } from "./MapPicker";
 
 export default function MapPicker({ lat, lon, zoom, showPin, height = 300, onPick }: MapPickerProps) {
+  const { t } = useT();
   const html = useMemo(() => mapHtml(lat, lon, zoom, showPin), [lat, lon, zoom, showPin]);
   const ref = useRef<HTMLIFrameElement>(null);
   const pick = useRef(onPick);
@@ -30,7 +32,7 @@ export default function MapPicker({ lat, lon, zoom, showPin, height = 300, onPic
   return (
     <iframe
       ref={ref}
-      title="Konum seçme haritası. Yerinize dokunun."
+      title={t("Konum seçme haritası. Yerinize dokunun.")}
       srcDoc={html}
       style={{ width: "100%", height, border: `1px solid ${C.border}`, borderRadius: 14 }}
     />

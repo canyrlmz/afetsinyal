@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Banner, Button, Card } from "@/components/ui";
 import { useDraft } from "@/lib/draft";
+import { useT } from "@/lib/i18n";
 import { C, F } from "@/lib/theme";
 import { st } from "@/components/styles";
 
@@ -18,36 +19,43 @@ const GENERAL_TIPS = [
 export default function Tamam() {
   const { draft, reset } = useDraft();
   const insets = useSafeAreaInsets();
+  const { t: tr, lang } = useT();
   const t = draft.sonuc;
   if (!t) return <Redirect href="/" />;
   const review = t.birim === "Koordinasyon merkezi";
   // Duruma özel öneriler (yangın, sel, gaz kaçağı …); tespit yoksa genel öneriler
-  const tips = draft.analiz?.oneriler?.length ? draft.analiz.oneriler : GENERAL_TIPS;
+  // Sunucunun önerileri Türkçe; başka dilde genel öneriler (çevrilmiş) gösterilir
+  const tips = draft.analiz?.oneriler?.length && lang === "tr" ? draft.analiz.oneriler : GENERAL_TIPS.map((s) => tr(s));
 
   return (
     <ScrollView contentContainerStyle={[st.page, { paddingTop: insets.top + 20, paddingBottom: insets.bottom + 20 }]}>
       <View style={x.done}>
         <View style={x.check}><Ionicons name="checkmark" size={40} color="#fff" /></View>
-        <Text style={st.h1} accessibilityRole="header">Talebiniz alındı</Text>
+        <Text style={st.h1} accessibilityRole="header">{tr("Talebiniz alındı")}</Text>
       </View>
-      <Card title="Takip kodunuz">
-        <Text style={x.code} selectable accessibilityLabel={`Takip kodu ${t.kod.split("").join(" ")}`}>{t.kod}</Text>
-        <Text style={st.hint}>Bu kod telefonunuza kaydedildi. Durumu “Taleplerim” ekranından görebilirsiniz.</Text>
+      <Card title={tr("Takip kodunuz")}>
+        <Text style={x.code} selectable accessibilityLabel={`${tr("Takip kodunuz")} ${t.kod.split("").join(" ")}`}>{t.kod}</Text>
+        <Text style={st.hint}>{tr("Bu kod telefonunuza kaydedildi. Durumu “Taleplerim” ekranından görebilirsiniz.")}</Text>
       </Card>
       <Banner kind="ok">
         {review
-          ? "Talebiniz koordinasyon merkezine ulaştı; bir görevli ilgili ekibe yönlendirecek."
-          : `Talebiniz ${t.birim} birimine yönlendirildi.`}
+          ? tr("Talebiniz koordinasyon merkezine ulaştı; bir görevli ilgili ekibe yönlendirecek.")
+          : tr("Talebiniz {birim} birimine yönlendirildi.", { birim: t.birim })}
       </Banner>
-      {!t.yeni ? <Banner kind="info">Bu talep daha önce de bildirilmiş ({t.bildirim}. bildirim). Ekipler haberdar.</Banner> : null}
+      {!t.yeni ? (
+        <Banner kind="info">
+          {tr("Bu talep daha önce de bildirilmiş ({n}. bildirim). Ekipler haberdar.", { n: t.bildirim })}
+        </Banner>
+      ) : null}
 
-      <Card title="Bu sırada">
+      <Card title={tr("Bu sırada")}>
         {tips.map((tip) => <Text key={tip} style={x.li}>•  {tip}</Text>)}
       </Card>
-      <Button title="Durum ağırlaşırsa 112'yi arayın" icon="call" variant="danger"
+      <Button title={tr("Durum ağırlaşırsa 112'yi arayın")} icon="call" variant="danger"
               onPress={() => Linking.openURL("tel:112")} />
-      <Button title="Taleplerim" variant="secondary" onPress={() => { reset(); router.replace("/taleplerim"); }} />
-      <Button title="Yeni talep oluştur" variant="secondary" onPress={() => { reset(); router.replace("/"); }} />
+      <Button title={tr("Taleplerim")} variant="secondary"
+              onPress={() => { reset(); router.replace("/taleplerim"); }} />
+      <Button title={tr("Yeni talep oluştur")} variant="secondary" onPress={() => { reset(); router.replace("/"); }} />
     </ScrollView>
   );
 }

@@ -32,6 +32,12 @@
         {
           "locationWhenInUsePermission": "Yardım ekiplerinin sizi bulabilmesi için konumunuz kullanılır. Konum yalnızca talep gönderdiğinizde paylaşılır."
         }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Sesli mesaj kaydetmek için mikrofon kullanılır. Kayıt yalnızca siz gönderdiğinizde paylaşılır."
+        }
       ]
     ],
     "experiments": {

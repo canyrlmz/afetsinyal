@@ -4,6 +4,8 @@ import Constants from "expo-constants";
 import * as Network from "expo-network";
 import { Platform } from "react-native";
 
+import { currentLang, translate } from "./i18n";
+
 export type KonumKaynagi = "gps" | "harita";
 
 export interface Konum {
@@ -23,6 +25,11 @@ export interface MesajIstegi {
   konum?: Konum;              // kullanıcının onayladığı konum (GPS düğmesi / haritada işaret): esas alınır
   adres?: AdresSecimi;
   cihaz_konumu?: Konum;       // cihazın kendi GPS'i: mesajdaki yeri ezmez, sunucu karar verir
+  sos?: boolean;              // SOS düğmesi: konumsuz da kaydedilir, Kritik
+  telefon?: string;           // "ekipler beni arayabilir" dendiyse geri aranma numarası
+  ses?: string;               // sesli mesaj (base64); konumsuz da kaydedilir, görevli dinler
+  ses_turu?: "m4a" | "webm";
+  dil?: "tr" | "en" | "ar";   // uygulama dili: otomatik bilgilendirmeler bu dilde gelir (verilmezse o anki dil)
 }
 
 export type Uyari = "konum_bulunamadi" | "konum_kaba" | "harita_erisilemedi";
@@ -58,12 +65,21 @@ export interface Talep {
   bildirim: number;
 }
 
+export interface YazismaMesaji {
+  zaman: string;
+  yon: "merkez" | "vatandas";
+  metin: string;
+}
+
 export interface TalepDurumu {
   kod: string;
   durum: string;
   birim: string;
   adres: string;
   guncelleme: string;
+  olay_bildirim: number;
+  mesajlar: YazismaMesaji[];
+  telefon_var: boolean;
 }
 
 export class ApiError extends Error {
@@ -105,17 +121,17 @@ export async function setApiUrl(url: string | null): Promise<void> {
 
 function detailText(detail: unknown): string {
   if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) return "Gönderilen bilgiler geçersiz. Lütfen mesajınızı kontrol edin.";
-  return "Beklenmeyen bir hata oluştu.";
+  if (Array.isArray(detail)) return translate("Gönderilen bilgiler geçersiz. Lütfen mesajınızı kontrol edin.");
+  return translate("Beklenmeyen bir hata oluştu.");
 }
 
-const OFFLINE = "İnternet bağlantısı yok.";
+const OFFLINE = "İnternet bağlantısı yok.";       // ApiError metinleri o anki dile çevrilir
 
 async function request<T>(path: string, init?: RequestInit, timeoutMs = 15000): Promise<T> {
   // Bağlantı yoksa isteği hiç atma: zaman aşımını (15 sn) beklemeden hemen "internet yok" de
   try {
     const net = await Network.getNetworkStateAsync();
-    if (net.isConnected === false || net.isInternetReachable === false) throw new ApiError(0, OFFLINE);
+    if (net.isConnected === false || net.isInternetReachable === false) throw new ApiError(0, translate(OFFLINE));
   } catch (e) {
     if (e instanceof ApiError) throw e;             // ağ durumu okunamazsa yine de dene
   }
@@ -130,7 +146,7 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 15000): 
       signal: ctrl.signal,
     });
   } catch {
-    throw new ApiError(0, "Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin.");
+    throw new ApiError(0, translate("Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin."));
   } finally {
     clearTimeout(timer);
   }
@@ -141,8 +157,10 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 15000): 
     } catch {
       detail = undefined;
     }
-    if (res.status === 503) throw new ApiError(503, "Sistem hazırlanıyor, birkaç saniye sonra tekrar deneyin.");
-    if (res.status === 429) throw new ApiError(429, "Çok fazla deneme yapıldı. Lütfen biraz bekleyin.");
+    if (res.status === 503) {
+      throw new ApiError(503, translate("Sistem hazırlanıyor, birkaç saniye sonra tekrar deneyin."));
+    }
+    if (res.status === 429) throw new ApiError(429, translate("Çok fazla deneme yapıldı. Lütfen biraz bekleyin."));
     throw new ApiError(res.status, detailText(detail));
   }
   return (await res.json()) as T;
@@ -152,7 +170,24 @@ export const api = {
   health: () => request<{ durum: string; surum: string }>("/saglik", undefined, 5000),
   analyze: (body: MesajIstegi) => request<Analiz>("/analiz", { method: "POST", body: JSON.stringify(body) }),
   create: async (body: MesajIstegi) => request<Talep>("/talepler", {
-    method: "POST", body: JSON.stringify(body), headers: { "X-Cihaz-Kimligi": await deviceId() },
+    method: "POST", body: JSON.stringify({ dil: currentLang(), ...body }),
+    headers: { "X-Cihaz-Kimligi": await deviceId() },
+  }, body.ses ? 60000 : 15000),                    // ses yüklemesi yavaş ağda uzun sürebilir
+  // Cihaz kimliği gönderilir: koordinasyon merkeziyle yazışmayı yalnızca talebi gönderen telefon görür
+  status: async (kod: string) => request<TalepDurumu>(`/talepler/${encodeURIComponent(kod.trim().toUpperCase())}`, {
+    headers: { "X-Cihaz-Kimligi": await deviceId() },
   }),
-  status: (kod: string) => request<TalepDurumu>(`/talepler/${encodeURIComponent(kod.trim().toUpperCase())}`),
+  // Taleplerim: birden çok talep tek istekte (her biri ayrı sorulursa sunucunun istek sınırı dolar)
+  statuses: async (kodlar: string[]) => request<Record<string, TalepDurumu>>("/talepler/durumlar", {
+    method: "POST", body: JSON.stringify({ kodlar: kodlar.slice(0, 30) }),
+    headers: { "X-Cihaz-Kimligi": await deviceId() },
+  }),
+  removePhone: async (kod: string) => request<TalepDurumu>(
+    `/talepler/${encodeURIComponent(kod.trim().toUpperCase())}/telefon`, {
+      method: "DELETE", headers: { "X-Cihaz-Kimligi": await deviceId() },
+    }),
+  reply: async (kod: string, metin: string) => request<TalepDurumu>(
+    `/talepler/${encodeURIComponent(kod.trim().toUpperCase())}/mesajlar`, {
+      method: "POST", body: JSON.stringify({ metin }), headers: { "X-Cihaz-Kimligi": await deviceId() },
+    }),
 };
