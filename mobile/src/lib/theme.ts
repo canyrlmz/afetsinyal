@@ -1,4 +1,7 @@
 // Tek tema: büyük yazı, yüksek kontrast, afet uygulaması için kırmızı vurgu.
+export const APP_NAME = "AfetSinyal";
+export const APP_TAGLINE = "Yardım çağrınız, doğru ekibe.";
+
 export const C = {
   primary: "#DC2626",
   primaryDark: "#B91C1C",

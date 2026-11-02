@@ -1,7 +1,7 @@
 // 2. adım: konum (GPS / harita / il seçimi), ihtiyaç ve birim kontrolü → gönder.
 import * as Location from "expo-location";
 import { Redirect, router } from "expo-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import MapPicker from "@/components/MapPicker";
@@ -11,22 +11,23 @@ import { api, ApiError, type AdresSecimi, type Konum } from "@/lib/api";
 import { useDraft } from "@/lib/draft";
 import { ILLER } from "@/lib/iller";
 import { addSaved } from "@/lib/saved";
+import OfflineOptions from "@/components/OfflineOptions";
+import { quickGps } from "@/lib/gps";
 import { C, F, PRIORITY_COLOR } from "@/lib/theme";
 import { st } from "@/components/styles";
 
-const ZOOM: Record<string, number> = { sokak: 17, mahalle: 15, gps: 16, harita: 16, "ilçe": 12, il: 9 };
+const ZOOM: Record<string, number> = { sokak: 17, mahalle: 15, semt: 15, gps: 16, harita: 16, "ilçe": 12, il: 11 };
 
 export default function Kontrol() {
-  const { draft, update } = useDraft();
+  const { draft, update, reset } = useDraft();
   const [busy, setBusy] = useState<"" | "gps" | "pin" | "send">("");
   const [err, setErr] = useState("");
+  const [offline, setOffline] = useState(false);
   const [ilModal, setIlModal] = useState(false);
   const [il, setIl] = useState("");
   const [ilce, setIlce] = useState("");
   const [detay, setDetay] = useState("");
-
-  const a = draft.analiz;
-  if (!a) return <Redirect href="/" />;
+  const autoTried = useRef(false);
 
   const reanalyze = async (konum: Konum | null, adres: AdresSecimi | null, kind: "gps" | "pin") => {
     setBusy(kind);
@@ -43,7 +44,7 @@ export default function Kontrol() {
     }
   };
 
-  const useGps = async () => {
+  const takeGps = async () => {
     setErr("");
     const perm = await Location.requestForegroundPermissionsAsync();
     if (perm.status !== "granted") {
@@ -60,18 +61,48 @@ export default function Kontrol() {
     }
   };
 
+  // Metinden bulunan konum kesin değilse cihazın GPS'ini bir kez kendiliğinden al ve "cihaz konumu" olarak gönder:
+  // sunucu mesajdaki yerle karşılaştırır. Yakınsa daha kesin olan GPS kullanılır; uzaksa mesajdaki yer kalır ve
+  // aşağıda "Talep kimin için?" sorulur (kişi başkası için yazıyor olabilir).
+  const autoGps = async () => {
+    const device = await quickGps();
+    if (!device) return;
+    setBusy("gps");
+    try {
+      const analiz = await api.analyze({ mesaj: draft.mesaj, cihaz_konumu: device });
+      update({ analiz, cihazKonumu: device });
+    } catch {
+      /* sessizce geç: kullanıcı yine elle seçebilir */
+    } finally {
+      setBusy("");
+    }
+  };
+
+  useEffect(() => {
+    const an = draft.analiz;
+    if (autoTried.current || !an || an.konum_kesin || draft.konum) return;
+    autoTried.current = true;
+    autoGps();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnızca ekran ilk açıldığında bir kez
+  }, []);
+
+  const a = draft.analiz;
+  if (!a) return <Redirect href="/" />;
+
   const send = async () => {
     setBusy("send");
     setErr("");
     try {
       const sonuc = await api.create({
         mesaj: draft.mesaj, konum: draft.konum ?? undefined, adres: draft.adres ?? undefined,
+        cihaz_konumu: draft.konum ? undefined : draft.cihazKonumu ?? undefined,
       });
       await addSaved({ kod: sonuc.kod, zaman: Date.now(), ozet: a.adres || draft.mesaj.slice(0, 60) });
       update({ sonuc });
       router.replace("/tamam");
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : "Talep gönderilemedi.");
+      if (e instanceof ApiError && e.status === 0) setOffline(true);      // bağlantı koptu: kuyruk / SMS
+      else setErr(e instanceof ApiError ? e.message : "Talep gönderilemedi.");
     } finally {
       setBusy("");
     }
@@ -84,7 +115,7 @@ export default function Kontrol() {
   const review = a.birim === "Koordinasyon merkezi";
 
   return (
-    <ScrollView contentContainerStyle={st.page} keyboardShouldPersistTaps="handled">
+    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={st.page} keyboardShouldPersistTaps="handled">
       <Card title="Konumunuz">
         {a.adres ? <Text style={x.place}>{a.adres}</Text> : null}
         {a.konum_duzeyi === "gps" || a.konum_duzeyi === "harita" ? (
@@ -100,7 +131,22 @@ export default function Kontrol() {
           <Banner kind="warn">Mesajınızda konum bulunamadı. Konumunuzu paylaşın veya haritada yerinize dokunun.</Banner>
         )}
 
-        <Button title="Konumumu kullan (GPS)" icon="📍" onPress={useGps} loading={busy === "gps"}
+        {a.gonderen_uzakta && draft.cihazKonumu && !draft.konum ? (
+          <View style={x.who} accessibilityRole="alert">
+            <Text style={x.whoTitle}>Talep kimin için?</Text>
+            <Text style={x.body}>
+              Mesajınızda <Text style={{ fontWeight: "800" }}>{a.adres}</Text> yazıyor, ama şu an başka bir
+              yerdesiniz.
+            </Text>
+            <Button title="Mesajdaki yer (başkası için)" icon="people-outline" variant="secondary"
+                    onPress={() => update({ analiz: { ...a, gonderen_uzakta: false, notlar: [] } })} />
+            <Button title="Bulunduğum yer (GPS)" icon="locate-outline" variant="secondary"
+                    onPress={() => reanalyze(draft.cihazKonumu, null, "gps")} />
+          </View>
+        ) : (
+          a.notlar?.map((n) => <Banner key={n} kind="info">{n}</Banner>)
+        )}
+        <Button title="Konumumu kullan (GPS)" icon="locate" onPress={takeGps} loading={busy === "gps"}
                 variant={a.konum_kesin ? "secondary" : "primary"} />
         <MapPicker
           lat={center.lat} lon={center.lon} zoom={center.zoom} showPin={a.lat !== null} height={280}
@@ -130,10 +176,22 @@ export default function Kontrol() {
       </Card>
 
       {err ? <Banner kind="warn">{err}</Banner> : null}
-      <Button title="Yardım talebini gönder" icon="➤" onPress={send} loading={busy === "send"}
+      {offline ? (
+        <OfflineOptions
+          mesaj={draft.mesaj}
+          konum={draft.konum ?? (a.lat !== null && a.lon !== null && (a.konum_duzeyi === "gps" || a.konum_duzeyi === "harita")
+            ? { lat: a.lat, lon: a.lon, kaynak: a.konum_duzeyi } : null)}
+          adres={draft.adres}
+          onQueued={() => { reset(); router.replace("/"); }}
+        />
+      ) : null}
+      <Button title="Yardım talebini gönder" icon="send" onPress={send} loading={busy === "send"}
               disabled={!hasPlace || (busy !== "" && busy !== "send")} />
       {!hasPlace ? <Text style={[st.hint, { textAlign: "center" }]}>
         Göndermek için konumunuzu paylaşın, haritada işaretleyin veya il seçin.</Text> : null}
+      <Text style={x.legal}>
+        Asılsız ihbar, gerçekten yardım bekleyenlerin önüne geçer ve yasal yaptırıma tabidir.
+      </Text>
       <Button title="Mesajı değiştir" variant="secondary" onPress={() => router.back()} />
 
       <Modal visible={ilModal} animationType="slide" onRequestClose={() => setIlModal(false)}>
@@ -175,6 +233,9 @@ const x = StyleSheet.create({
   body: { fontSize: F.body, color: C.text, lineHeight: 25 },
   quote: { fontSize: F.body, color: C.muted, lineHeight: 25, fontStyle: "italic" },
   link: { fontSize: F.body, color: C.primary, fontWeight: "700", paddingVertical: 4 },
+  legal: { fontSize: 13, color: C.muted, textAlign: "center", lineHeight: 18 },
+  who: { backgroundColor: C.infoBg, borderRadius: 14, padding: 14, gap: 10, borderWidth: 1, borderColor: "#BFDBFE" },
+  whoTitle: { fontSize: F.body, fontWeight: "800", color: C.info },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   modal: { flex: 1, padding: 20, paddingTop: 48, gap: 12, backgroundColor: C.bg },
   ilRow: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: C.border },

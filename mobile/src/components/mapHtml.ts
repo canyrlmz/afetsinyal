@@ -17,7 +17,12 @@ export function mapHtml(lat: number, lon: number, zoom: number, showPin: boolean
 </style></head><body><div id="m"></div><script>
 (function () {
   var s = ${init};
-  var map = L.map('m', { zoomControl: true }).setView([s.lat, s.lon], s.zoom);
+  // Dokunmatik ekranda tek parmak sürükleme kapalı: sayfa kaydırılırken harita kaymasın. Çift dokunma yakınlaştırması
+  // da kapalı: dokunma işaretleme içindir, art arda dokunmak haritayı fark ettirmeden yakınlaştırıyordu.
+  // Yakınlaştırma için +/− düğmeleri ve iki parmak; iğne sürüklenebilir.
+  var map = L.map('m', { zoomControl: true, dragging: !L.Browser.mobile, doubleClickZoom: false })
+    .setView([s.lat, s.lon], s.zoom);
+  L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
   var icon = L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [30, 30], iconAnchor: [15, 30] });
@@ -35,6 +40,15 @@ export function mapHtml(lat: number, lon: number, zoom: number, showPin: boolean
   }
   if (s.showPin) place(L.latLng(s.lat, s.lon));
   map.on('click', function (e) { place(e.latlng); send(e.latlng); });
+  // WebView/iframe boyutu ilk anda 0 olabilir: yerleşim bitince boyutu ve istenen görünümü yeniden uygula
+  var userMoved = false;
+  map.on('zoomstart dragstart', function (e) { if (e.hard !== true) userMoved = true; });
+  [150, 600].forEach(function (ms) {
+    setTimeout(function () {
+      map.invalidateSize();
+      if (!userMoved) map.setView([s.lat, s.lon], s.zoom, { animate: false });
+    }, ms);
+  });
 })();
 </script></body></html>`;
 }

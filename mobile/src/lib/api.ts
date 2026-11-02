@@ -1,6 +1,7 @@
 // Afet Yardım API istemcisi (api/main.py ile aynı sözleşme).
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
+import * as Network from "expo-network";
 import { Platform } from "react-native";
 
 export type KonumKaynagi = "gps" | "harita";
@@ -19,8 +20,9 @@ export interface AdresSecimi {
 
 export interface MesajIstegi {
   mesaj: string;
-  konum?: Konum;
+  konum?: Konum;              // kullanıcının onayladığı konum (GPS düğmesi / haritada işaret): esas alınır
   adres?: AdresSecimi;
+  cihaz_konumu?: Konum;       // cihazın kendi GPS'i: mesajdaki yeri ezmez, sunucu karar verir
 }
 
 export type Uyari = "konum_bulunamadi" | "konum_kaba" | "harita_erisilemedi";
@@ -41,6 +43,9 @@ export interface Analiz {
   konum_kesin: boolean;
   ozet: string;
   uyarilar: Uyari[];
+  notlar: string[];
+  gonderen_uzakta: boolean;
+  oneriler: string[];          // duruma özel güvenlik önerileri (yangın, sel, gaz kaçağı …)
 }
 
 export interface Talep {
@@ -68,6 +73,16 @@ export class ApiError extends Error {
 }
 
 const API_URL_KEY = "apiUrl";
+const DEVICE_KEY = "cihazKimligi";
+
+/** Bu kurulum için rastgele kimlik (kişisel veri değil): API aynı cihazdan kısa sürede çok talebi sınırlar. */
+export async function deviceId(): Promise<string> {
+  const saved = await AsyncStorage.getItem(DEVICE_KEY);
+  if (saved) return saved;
+  const id = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+  await AsyncStorage.setItem(DEVICE_KEY, id);
+  return id;
+}
 const PORT = (Constants.expoConfig?.extra as { apiPort?: number } | undefined)?.apiPort ?? 8765;
 
 /** Geliştirmede API, Expo sunucusunu çalıştıran bilgisayarda: telefon o bilgisayarın IP'sini zaten biliyor. */
@@ -94,7 +109,16 @@ function detailText(detail: unknown): string {
   return "Beklenmeyen bir hata oluştu.";
 }
 
-async function request<T>(path: string, init?: RequestInit, timeoutMs = 25000): Promise<T> {
+const OFFLINE = "İnternet bağlantısı yok.";
+
+async function request<T>(path: string, init?: RequestInit, timeoutMs = 15000): Promise<T> {
+  // Bağlantı yoksa isteği hiç atma: zaman aşımını (15 sn) beklemeden hemen "internet yok" de
+  try {
+    const net = await Network.getNetworkStateAsync();
+    if (net.isConnected === false || net.isInternetReachable === false) throw new ApiError(0, OFFLINE);
+  } catch (e) {
+    if (e instanceof ApiError) throw e;             // ağ durumu okunamazsa yine de dene
+  }
   const base = await getApiUrl();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -127,6 +151,8 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 25000): 
 export const api = {
   health: () => request<{ durum: string; surum: string }>("/saglik", undefined, 5000),
   analyze: (body: MesajIstegi) => request<Analiz>("/analiz", { method: "POST", body: JSON.stringify(body) }),
-  create: (body: MesajIstegi) => request<Talep>("/talepler", { method: "POST", body: JSON.stringify(body) }),
+  create: async (body: MesajIstegi) => request<Talep>("/talepler", {
+    method: "POST", body: JSON.stringify(body), headers: { "X-Cihaz-Kimligi": await deviceId() },
+  }),
   status: (kod: string) => request<TalepDurumu>(`/talepler/${encodeURIComponent(kod.trim().toUpperCase())}`),
 };

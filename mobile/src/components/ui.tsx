@@ -1,10 +1,12 @@
 // Büyük, dokunması kolay temel arayüz parçaları.
-import type { ReactNode } from "react";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import type { ComponentProps, ReactNode } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 
 import { C, F } from "@/lib/theme";
 
 type Variant = "primary" | "secondary" | "danger";
+export type IconName = ComponentProps<typeof Ionicons>["name"];
 
 export function Button({
   title, onPress, variant = "primary", disabled, loading, icon,
@@ -14,7 +16,7 @@ export function Button({
   variant?: Variant;
   disabled?: boolean;
   loading?: boolean;
-  icon?: string;
+  icon?: IconName;
 }) {
   const off = disabled || loading;
   return (
@@ -35,10 +37,10 @@ export function Button({
       {loading ? (
         <ActivityIndicator color={variant === "secondary" ? C.text : "#fff"} />
       ) : (
-        <Text style={[s.btnText, variant === "secondary" && { color: C.text }]}>
-          {icon ? `${icon}  ` : ""}
-          {title}
-        </Text>
+        <View style={s.btnRow}>
+          {icon ? <Ionicons name={icon} size={22} color={variant === "secondary" ? C.text : "#fff"} /> : null}
+          <Text style={[s.btnText, variant === "secondary" && { color: C.text }]}>{title}</Text>
+        </View>
       )}
     </Pressable>
   );
@@ -77,6 +79,7 @@ export const s = StyleSheet.create({
   btnPrimary: { backgroundColor: C.primary },
   btnSecondary: { backgroundColor: C.bg, borderWidth: 1.5, borderColor: C.border },
   btnDanger: { backgroundColor: C.primaryDark },
+  btnRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   btnText: { color: "#fff", fontSize: F.body, fontWeight: "700" },
   card: { backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 16, gap: 10 },
   cardTitle: { fontSize: F.small, fontWeight: "700", color: C.muted, letterSpacing: 0.5 },

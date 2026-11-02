@@ -22,6 +22,17 @@ Arka uç: `../api` (FastAPI). Talepler Streamlit demosundaki **Koordinasyon merk
    Ayrı bir pencerede API açılır (Türkçe model ~10-30 sn'de yüklenir); bu pencerede QR kod çıkar.
 3. Android: Expo Go içinden QR'ı okutun. iPhone: kamera uygulamasıyla okutun.
 
+**iPhone'da:** Expo Go, bilgisayardaki Expo CLI ile **aynı Expo hesabına** giriş yapılmasını ister ("You need to be
+signed in…" hatası). Bilgisayarda bir kez giriş yapın. Google ile açılmış hesaplarda şifre olmadığından tarayıcı
+girişi kullanılır; Windows'ta tarayıcıyı açma adımı çöktüğü için tarayıcıyı açmayı kapatıp bağlantıyı elle açın:
+```powershell
+$env:BROWSER = 'none'; npx expo login      # yazdığı bağlantıyı tarayıcıda açıp giriş yapın → "Logged in"
+npx expo whoami                            # hangi hesapla girildiğini gösterir
+```
+Alternatif: expo.dev → Account settings → Access tokens ile anahtar oluşturup `run_expo_token.ps1`. Android'de hesap
+gerekmez. Bilgisayarda birden çok ağ bağdaştırıcısı varsa (ör. sanal ağ) Expo yanlış IP seçebilir; Wi-Fi IP'sini verin:
+`$env:REACT_NATIVE_PACKAGER_HOSTNAME = '192.168.1.113'`.
+
 Uygulama API adresini kendisi bulur (QR'daki bilgisayar IP'si + 8765). Gerekirse: Taleplerim → Sunucu ayarı.
 Telefonda GPS çalışır (uygulama yerel bir uygulama olduğu için web sürümündeki HTTPS kısıtı yoktur); ilk kullanımda
 konum izni istenir.
@@ -52,4 +63,5 @@ npx expo install <paket>   # paket eklerken her zaman bu (SDK uyumlu sürüm)
 ## Sınırlar (sonraki fazlar)
 - İnternet yokken bekletip sonra gönderme, SMS yedeği, bildirimler, çok dil: Faz 2–3.
 - Mağaza yayını (EAS Build) ve HTTPS sunucu: Faz 4. Şu an yalnızca Expo Go ile, aynı ağda çalışır.
-- Bu ortamda yalnızca **web önizlemesinde** denendi; gerçek telefonda (Expo Go) henüz denenmedi.
+- 2026-11-02: gerçek iPhone'da Expo Go ile denendi — analiz, GPS ile konum (mahalle düzeyinde adres), talep
+  oluşturma ve durum sorgulama çalıştı. Android'de henüz denenmedi.
