@@ -13,7 +13,10 @@ kullanır, ikisi aynı SQLite kaydını paylaşır.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
+import re
 import sys
 import threading
 from contextlib import asynccontextmanager
@@ -33,12 +36,15 @@ for p in (os.path.join(ROOT, "demo"), ROOT):
 from api.security import RateLimiter, load_secret, make_token, read_token, TOKEN_TTL  # noqa: E402
 from auth import Throttle, check_login, load_users  # noqa: E402
 from routing import PRIORITY_ORDER  # noqa: E402
-from service import Analysis, analyze, apply_pin, submit  # noqa: E402
+from service import (Analysis, analyze, apply_device_location, apply_pin, parse_sms, sms_reply,  # noqa: E402
+                     submit)
 from store import Store, Talep  # noqa: E402
 from tr import ILLER, Address, extract_address  # noqa: E402
 
 API_VERSION = "0.1.0"
-LIMITS = {"analiz": (30, 60), "talep": (10, 60), "sorgu": (30, 60), "giris": (10, 60)}   # (istek, sn) / IP
+LIMITS = {"analiz": (30, 60), "talep": (10, 60), "sorgu": (30, 60), "giris": (10, 60),   # (istek, sn) / IP
+          "cihaz": (5, 3600)}                                                              # talep / cihaz / saat
+CIHAZ_RE = re.compile(r"[0-9a-f]{16,64}")
 
 
 # ---- bağımlılıklar --------------------------------------------------------------------------------------------------
@@ -53,6 +59,7 @@ class Core:
     throttle: Throttle = field(default_factory=Throttle)
     limiter: RateLimiter = field(default_factory=RateLimiter)
     ready: Callable[[], bool] = lambda: True
+    sms_secret: str = ""                               # SMS sağlayıcısının webhook anahtarı; boşsa SMS hattı kapalı
 
 
 def default_core() -> Core:
@@ -69,7 +76,7 @@ def default_core() -> Core:
 
     threading.Thread(target=model, daemon=True).start()          # açılışta arka planda yükle (~20-30 sn)
     return Core(probs=lambda texts: model().probs(texts), geocoder=Geocoder(), store=Store(), secret=load_secret(),
-                ready=lambda: state["model"] is not None)
+                ready=lambda: state["model"] is not None, sms_secret=os.environ.get("HUMAID_SMS_SECRET", ""))
 
 
 # ---- şemalar --------------------------------------------------------------------------------------------------------
@@ -96,6 +103,9 @@ class MesajIstegi(BaseModel):
     mesaj: str = Field(min_length=10, max_length=600)
     konum: Konum | None = None
     adres: AdresSecimi | None = None
+    cihaz_konumu: Konum | None = Field(
+        default=None, description="Cihazın kendi GPS'i (kullanıcı onaylamadı): mesajdaki yeri ezmez; mesajda yer "
+                                  "yoksa ya da yakınsa kullanılır, uzaksa mesajdaki yer kalır")
 
     @field_validator("mesaj")
     @classmethod
@@ -118,10 +128,14 @@ class AnalizYaniti(BaseModel):
     ilce: str
     lat: float | None
     lon: float | None
-    konum_duzeyi: str = Field(description="sokak | mahalle | ilçe | il | harita | gps | '' (bulunamadı)")
+    konum_duzeyi: str = Field(description="sokak | mahalle | semt | ilçe | il | harita | gps | '' (bulunamadı)")
     konum_kesin: bool = Field(description="Ekiplerin bulabileceği kadar ayrıntılı mı")
     ozet: str
     uyarilar: list[str] = Field(description="konum_bulunamadi | konum_kaba | harita_erisilemedi")
+    notlar: list[str] = Field(default_factory=list, description="Kullanıcıya gösterilecek açıklamalar")
+    gonderen_uzakta: bool = Field(False, description="Cihaz GPS'i mesajdaki yerden uzak: mesajdaki yer kullanıldı")
+    oneriler: list[str] = Field(default_factory=list,
+                                description="Tespit edilen duruma özel kısa güvenlik önerileri (yangın, sel, gaz …)")
 
 
 class TalepYaniti(BaseModel):
@@ -161,6 +175,8 @@ class YoneticiTalebi(BaseModel):
     durum: str
     bildirim: int
     kaynak: str
+    supheli: list[str] = Field(default_factory=list,
+                               description="Şüphe işaretleri (talep reddedilmez; koordinatör değerlendirir)")
 
 
 class GirisIstegi(BaseModel):
@@ -172,6 +188,18 @@ class GirisYaniti(BaseModel):
     jeton: str
     tur: str = "bearer"
     sure_sn: int
+
+
+class GelenSms(BaseModel):
+    gonderen: str = Field(min_length=3, max_length=32, description="Gönderen numara (saklanmaz; yalnızca özeti)")
+    metin: str = Field(min_length=10, max_length=1000)
+
+
+class SmsYaniti(BaseModel):
+    kod: str
+    yeni: bool
+    birim: str
+    yanit: str = Field(description="Sağlayıcının gönderene geri SMS olarak ileteceği metin")
 
 
 class DurumGuncelleme(BaseModel):
@@ -186,7 +214,8 @@ def _to_admin(t: Talep) -> YoneticiTalebi:
     return YoneticiTalebi(kod=t.kod, zaman=_iso(t.zaman), guncelleme=_iso(t.guncelleme), mesaj=t.mesaj,
                           ihtiyaclar=t.ihtiyaclar, oncelik=t.oncelik, olasilik=round(t.olasilik, 4), birim=t.birim,
                           diger_birimler=t.diger_birimler, adres=t.adres, il=t.il, ilce=t.ilce, lat=t.lat, lon=t.lon,
-                          konum_duzeyi=t.konum_duzeyi, durum=t.durum, bildirim=t.bildirim, kaynak=t.kaynak)
+                          konum_duzeyi=t.konum_duzeyi, durum=t.durum, bildirim=t.bildirim, kaynak=t.kaynak,
+                          supheli=t.supheli)
 
 
 # ---- uygulama -------------------------------------------------------------------------------------------------------
@@ -211,7 +240,7 @@ def create_app(core: Core | None = None) -> FastAPI:
     origins = [o.strip() for o in os.environ.get("HUMAID_API_CORS", "").split(",") if o.strip()]
     if origins:
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PATCH"],
-                           allow_headers=["Authorization", "Content-Type"])
+                           allow_headers=["Authorization", "Content-Type", "X-Cihaz-Kimligi"])
 
     def limit(name: str):
         def dep(request: Request, c: Core = Depends(get_core)):
@@ -240,6 +269,8 @@ def create_app(core: Core | None = None) -> FastAPI:
         a = analyze(req.mesaj, c.probs([req.mesaj])[0], c.geocoder, address=address)
         if req.konum:
             apply_pin(a, req.konum.lat, req.konum.lon, req.konum.kaynak, c.geocoder)
+        elif req.cihaz_konumu:
+            apply_device_location(a, req.cihaz_konumu.lat, req.cihaz_konumu.lon, c.geocoder)
         return a
 
     def to_reply(a: Analysis) -> AnalizYaniti:
@@ -253,7 +284,8 @@ def create_app(core: Core | None = None) -> FastAPI:
         return AnalizYaniti(ihtiyaclar=a.needs, acil=a.urgent, olasilik=round(a.probability, 4),
                             oncelik=a.route.priority, birim=a.route.unit, diger_birimler=a.route.other_units,
                             adres=a.place, il=a.address.il, ilce=a.address.ilce, lat=a.lat, lon=a.lon,
-                            konum_duzeyi=a.level, konum_kesin=a.exact, ozet=a.summary, uyarilar=warn)
+                            konum_duzeyi=a.level, konum_kesin=a.exact, ozet=a.summary, uyarilar=warn,
+                            notlar=a.notes, gonderen_uzakta=a.sender_far, oneriler=a.advice)
 
     @app.get("/api/v1/saglik", tags=["sistem"])
     def saglik(c: Core = Depends(get_core)):
@@ -267,13 +299,45 @@ def create_app(core: Core | None = None) -> FastAPI:
 
     @app.post("/api/v1/talepler", response_model=TalepYaniti, status_code=201, tags=["vatandaş"],
               dependencies=[Depends(limit("talep"))])
-    def talep_olustur(req: MesajIstegi, c: Core = Depends(get_core)):
+    def talep_olustur(req: MesajIstegi, c: Core = Depends(get_core),
+                      x_cihaz_kimligi: str = Header(default="", description="Uygulamanın ürettiği rastgele kimlik")):
+        # Cihaz başına sınır (IP sınırına ek): aynı telefondan kısa sürede çok talep → 429. Kimlik kişisel veri
+        # değildir; uygulama kurulumunda rastgele üretilir.
+        cihaz = x_cihaz_kimligi.strip().lower() if CIHAZ_RE.fullmatch(x_cihaz_kimligi.strip().lower()) else ""
+        if cihaz:
+            n, window = LIMITS["cihaz"]
+            if not c.limiter.allow(f"cihaz:{cihaz}", n, window):
+                raise HTTPException(429, "Bu cihazdan çok sayıda talep gönderildi. Lütfen biraz bekleyin; "
+                                         "acil durumda 112'yi arayın.")
         a = run_analysis(req, c)
         if not a.place and a.lat is None:
             raise HTTPException(422, "Konum gerekli: mesajda yer adı yok. GPS/harita noktası veya il gönderin.")
-        t, new = submit(c.store, a, kaynak="mobil")
+        t, new = submit(c.store, a, kaynak="mobil", cihaz=cihaz)
         return TalepYaniti(kod=t.kod, yeni=new, durum=t.durum, oncelik=t.oncelik, birim=t.birim, adres=t.adres,
                            bildirim=t.bildirim)
+
+    @app.post("/api/v1/sms-gelen", response_model=SmsYaniti, status_code=201, tags=["sms hattı"])
+    def sms_gelen(req: GelenSms, c: Core = Depends(get_core), x_sms_anahtari: str = Header(default="")):
+        """SMS sağlayıcısının (Netgsm, Twilio …) webhook'u: koordinasyon hattına gelen SMS → talep.
+        İnternet yokken uygulamanın hazırladığı SMS (mesaj + GPS) ya da elle yazılmış SMS kabul edilir."""
+        if not c.sms_secret:
+            raise HTTPException(503, "SMS hattı yapılandırılmamış (HUMAID_SMS_SECRET).")
+        if not hmac.compare_digest(x_sms_anahtari.encode(), c.sms_secret.encode()):
+            raise HTTPException(401, "Geçersiz SMS anahtarı.")
+        cihaz = hashlib.sha256(("sms:" + re.sub(r"\D", "", req.gonderen)).encode()).hexdigest()[:32]
+        n, window = LIMITS["cihaz"]
+        if not c.limiter.allow(f"cihaz:{cihaz}", n, window):
+            raise HTTPException(429, "Bu numaradan çok sayıda talep geldi.")
+        mesaj, gps = parse_sms(req.metin)
+        if len(mesaj) < 10:
+            raise HTTPException(422, "SMS'te anlaşılır bir mesaj yok.")
+        a = run_analysis(MesajIstegi(mesaj=mesaj[:600]), c)
+        if gps and 35.0 <= gps[0] <= 43.0 and 25.0 <= gps[1] <= 45.5:
+            apply_device_location(a, gps[0], gps[1], c.geocoder)
+        if not a.place and a.lat is None:
+            raise HTTPException(422, "Konum gerekli: SMS'te yer adı ya da GPS yok.")
+        t, new = submit(c.store, a, kaynak="sms", cihaz=cihaz)
+        return SmsYaniti(kod=t.kod, yeni=new, birim=t.birim, yanit=sms_reply(t.kod, t.birim, new))
 
     @app.get("/api/v1/talepler/{kod}", response_model=TalepDurumu, tags=["vatandaş"],
              dependencies=[Depends(limit("sorgu"))])

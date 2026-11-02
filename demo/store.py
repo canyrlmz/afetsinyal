@@ -10,7 +10,7 @@ import os
 import secrets
 import sqlite3
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DB = os.environ.get("HUMAID_DEMO_DB", os.path.join(os.path.dirname(ROOT), "demo_data", "talepler.sqlite"))
@@ -38,10 +38,18 @@ CREATE TABLE IF NOT EXISTS talepler (
     konum_duzeyi TEXT NOT NULL,
     durum TEXT NOT NULL,
     bildirim INTEGER NOT NULL DEFAULT 1,
-    kaynak TEXT NOT NULL               -- vatandaş | örnek
+    kaynak TEXT NOT NULL,              -- vatandaş | örnek | mobil
+    cihaz TEXT NOT NULL DEFAULT '',    -- uygulamanın ürettiği rastgele cihaz kimliği (kişisel veri değil)
+    supheli TEXT NOT NULL DEFAULT '[]' -- JSON liste: şüphe işaretleri (service.suspicion)
 );
 CREATE INDEX IF NOT EXISTS ix_norm ON talepler(norm);
 """
+# Eski veritabanlarına sonradan eklenen sütunlar (ad, tanım)
+_MIGRATIONS = [("cihaz", "TEXT NOT NULL DEFAULT ''"), ("supheli", "TEXT NOT NULL DEFAULT '[]'")]
+COLS = ["id", "kod", "zaman", "guncelleme", "mesaj", "norm", "ihtiyaclar", "oncelik", "olasilik", "birim",
+        "diger_birimler", "adres", "il", "ilce", "lat", "lon", "konum_duzeyi", "durum", "bildirim", "kaynak",
+        "cihaz", "supheli"]
+_SELECT = f"SELECT {', '.join(COLS)} FROM talepler"
 
 
 @dataclass
@@ -66,6 +74,8 @@ class Talep:
     durum: str
     bildirim: int
     kaynak: str
+    cihaz: str = ""
+    supheli: list = field(default_factory=list)
 
 
 class Store:
@@ -76,6 +86,10 @@ class Store:
         self._mem = sqlite3.connect(":memory:", check_same_thread=False) if path == ":memory:" else None
         with self._conn() as c:
             c.executescript(_SCHEMA)
+            have = {r[1] for r in c.execute("PRAGMA table_info(talepler)")}
+            for name, decl in _MIGRATIONS:
+                if name not in have:
+                    c.execute(f"ALTER TABLE talepler ADD COLUMN {name} {decl}")
 
     def _conn(self):
         if self._mem is not None:
@@ -86,10 +100,9 @@ class Store:
 
     @staticmethod
     def _row(r) -> Talep:
-        d = dict(zip([
-            "id", "kod", "zaman", "guncelleme", "mesaj", "norm", "ihtiyaclar", "oncelik", "olasilik", "birim",
-            "diger_birimler", "adres", "il", "ilce", "lat", "lon", "konum_duzeyi", "durum", "bildirim", "kaynak"], r))
-        d["ihtiyaclar"], d["diger_birimler"] = json.loads(d["ihtiyaclar"]), json.loads(d["diger_birimler"])
+        d = dict(zip(COLS, r))
+        for k in ("ihtiyaclar", "diger_birimler", "supheli"):
+            d[k] = json.loads(d[k])
         return Talep(**d)
 
     def _new_code(self, c) -> str:
@@ -100,7 +113,7 @@ class Store:
                 return kod
 
     def add(self, *, mesaj, norm, ihtiyaclar, oncelik, olasilik, birim, diger_birimler, adres, il, ilce, lat, lon,
-            konum_duzeyi, kaynak="vatandaş", zaman=None) -> tuple:
+            konum_duzeyi, kaynak="vatandaş", zaman=None, cihaz="", supheli=None) -> tuple:
         """(Talep, yeni_mi). Aynı mesaj çözülmemiş bir talep olarak varsa bildirim sayısı artar."""
         now = time.time() if zaman is None else zaman
         c = self._conn()
@@ -114,11 +127,11 @@ class Store:
             kod = self._new_code(c)
             cur = c.execute(
                 "INSERT INTO talepler (kod, zaman, guncelleme, mesaj, norm, ihtiyaclar, oncelik, olasilik, birim, "
-                "diger_birimler, adres, il, ilce, lat, lon, konum_duzeyi, durum, kaynak) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "diger_birimler, adres, il, ilce, lat, lon, konum_duzeyi, durum, kaynak, cihaz, supheli) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (kod, now, now, mesaj, norm, json.dumps(ihtiyaclar, ensure_ascii=False), oncelik, float(olasilik),
                  birim, json.dumps(diger_birimler, ensure_ascii=False), adres, il, ilce, lat, lon, konum_duzeyi,
-                 "Yeni", kaynak))
+                 "Yeni", kaynak, cihaz, json.dumps(supheli or [], ensure_ascii=False)))
             c.commit()
             return self.get(cur.lastrowid, c), True
         finally:
@@ -129,7 +142,7 @@ class Store:
         own = c is None
         c = c or self._conn()
         try:
-            r = c.execute("SELECT * FROM talepler WHERE id=?", (id_,)).fetchone()
+            r = c.execute(f"{_SELECT} WHERE id=?", (id_,)).fetchone()
             return self._row(r) if r else None
         finally:
             if own and self._mem is None:
@@ -138,7 +151,7 @@ class Store:
     def by_code(self, kod: str):
         c = self._conn()
         try:
-            r = c.execute("SELECT * FROM talepler WHERE kod=?", (kod.strip().upper(),)).fetchone()
+            r = c.execute(f"{_SELECT} WHERE kod=?", (kod.strip().upper(),)).fetchone()
             return self._row(r) if r else None
         finally:
             if self._mem is None:
@@ -147,7 +160,7 @@ class Store:
     def all(self) -> list:
         c = self._conn()
         try:
-            return [self._row(r) for r in c.execute("SELECT * FROM talepler ORDER BY id DESC")]
+            return [self._row(r) for r in c.execute(f"{_SELECT} ORDER BY id DESC")]
         finally:
             if self._mem is None:
                 c.close()

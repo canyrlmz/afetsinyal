@@ -6,7 +6,7 @@ import streamlit as st
 from common import FEED, get_geocoder, get_store, get_tr_predictor, time_ago
 from leaflet_map import map_html
 from routing import PRIORITY_ORDER
-from service import analyze, submit
+from service import SUSPICION_TR, analyze, submit
 from store import STATUSES
 
 st.set_page_config(layout="wide")
@@ -112,9 +112,12 @@ def live():
                                    + (f" · {t.bildirim} kişi bildirdi" if t.bildirim > 1 else ""))
                     st.markdown(f"**:material/location_on: {t.adres or 'Konum belirsiz'}**"
                                 + {"gps": " · :green[GPS]", "harita": " · :green[haritada işaretlendi]",
-                                   "sokak": " · sokak", "mahalle": " · mahalle", "ilçe": " · :orange[yalnızca ilçe]",
+                                   "sokak": " · sokak", "mahalle": " · mahalle", "semt": " · semt", "ilçe": " · :orange[yalnızca ilçe]",
                                    "il": " · :orange[yalnızca il]"}.get(t.konum_duzeyi, ""))
                     st.markdown(f"> {t.mesaj}")
+                    if t.supheli:
+                        st.markdown(":orange-badge[:material/report: Şüpheli] " + "; ".join(
+                            SUSPICION_TR.get(f, f) for f in t.supheli) + " — talep geçerli, lütfen doğrulayın.")
                     st.markdown(f":material/arrow_forward: **{t.birim}**"
                                 + (f" · ayrıca {', '.join(t.diger_birimler)}" if t.diger_birimler else ""))
                     st.segmented_control("Durum", STATUSES, default=t.durum, key=f"durum_{t.id}",

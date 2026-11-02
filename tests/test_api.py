@@ -44,7 +44,7 @@ class FakeGeo:
     def __init__(self):
         self.calls = []
 
-    def search(self, q):
+    def search(self, q, **kw):
         self.calls.append(q)
         hit = self.known.get(q)
         return Place(name=q, lat=hit[0], lon=hit[1], display_name=q) if hit else None
@@ -154,6 +154,68 @@ def test_admin_list_order_and_status(ctx):
     assert len(client.get("/api/v1/yonetici/talepler?sadece_acik=false", headers=h).json()) == 2
     assert client.patch(f"/api/v1/yonetici/talepler/{k1}", json={"durum": "Uçtu"}, headers=h).status_code == 422
     assert client.get(f"/api/v1/talepler/{k2}").json()["durum"] == "Çözüldü"   # vatandaş da görür
+
+
+def test_device_limit_and_flags_for_admin(ctx):
+    client, core = ctx
+    dev = {"X-Cihaz-Kimligi": "0123456789abcdef0123456789abcdef"}
+    body = {"mesaj": "Antakya'da enkaz altında kişiler var", "konum": {"lat": 41.01, "lon": 28.97, "kaynak": "gps"}}
+    for i in range(5):
+        r = client.post("/api/v1/talepler", json={**body, "mesaj": f"{body['mesaj']} {i} numaralı bina"}, headers=dev)
+        assert r.status_code == 201
+    r = client.post("/api/v1/talepler", json=body, headers=dev)                  # aynı cihazdan 6.
+    assert r.status_code == 429 and "112" in r.json()["detail"]
+    t = core.store.all()[0]
+    assert t.cihaz == dev["X-Cihaz-Kimligi"] and t.supheli == ["konum_uyusmazligi"]   # İstanbul GPS, Antakya metni
+    rows = client.get("/api/v1/yonetici/talepler", headers=login(client)).json()
+    assert rows[0]["supheli"] == ["konum_uyusmazligi"] and "cihaz" not in rows[0]
+    bad = client.post("/api/v1/talepler", json=body, headers={"X-Cihaz-Kimligi": "<script>"})
+    assert bad.status_code == 201 and core.store.by_code(bad.json()["kod"]).cihaz == ""   # geçersiz kimlik yok sayılır
+
+
+def test_cors_allows_device_header(tmp_path, monkeypatch):
+    monkeypatch.setenv("HUMAID_API_CORS", "http://localhost:8081")
+    core = Core(probs=fake_probs, geocoder=FakeGeo(), store=Store(str(tmp_path / "t.sqlite")), secret=SECRET)
+    r = TestClient(create_app(core)).options("/api/v1/talepler", headers={
+        "Origin": "http://localhost:8081", "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type,x-cihaz-kimligi"})
+    assert r.status_code == 200 and "x-cihaz-kimligi" in r.headers["access-control-allow-headers"].lower()
+
+
+def test_device_location_keeps_written_place(ctx):
+    client, _ = ctx
+    body = {"mesaj": "Antakya'da enkaz altında 3 kişi var", "cihaz_konumu": {"lat": 41.01, "lon": 28.97}}
+    a = client.post("/api/v1/analiz", json=body).json()                         # gönderen İstanbul'da
+    assert a["adres"] == "Antakya / Hatay" and a["konum_duzeyi"] == "ilçe" and a["notlar"]
+    near = client.post("/api/v1/analiz", json={**body, "cihaz_konumu": {"lat": 36.21, "lon": 36.17}}).json()
+    assert near["konum_duzeyi"] == "gps"                                        # yakın → GPS
+
+
+def test_sms_webhook(ctx, monkeypatch):
+    client, core = ctx
+    sms = {"gonderen": "+90 555 111 22 33",
+           "metin": "AfetSinyal YARDIM TALEBİ\nAntakya'da enkaz altında 2 kişi var\n"
+                    "Gönderenin konumu (GPS): 36.21000, 36.17000\nHarita: https://osm.org\nSaat: 2.11.2026"}
+    assert client.post("/api/v1/sms-gelen", json=sms).status_code == 503        # anahtar yoksa hat kapalı
+    core.sms_secret = "gizli-anahtar"
+    assert client.post("/api/v1/sms-gelen", json=sms, headers={"X-SMS-Anahtari": "yanlis"}).status_code == 401
+    r = client.post("/api/v1/sms-gelen", json=sms, headers={"X-SMS-Anahtari": "gizli-anahtar"})
+    assert r.status_code == 201
+    d = r.json()
+    assert d["birim"] == "AFAD Arama Kurtarma" and d["kod"] in d["yanit"]
+    t = core.store.by_code(d["kod"])
+    assert t.kaynak == "sms" and t.konum_duzeyi == "gps" and "555" not in t.cihaz and len(t.cihaz) == 32
+    assert t.mesaj == "Antakya'da enkaz altında 2 kişi var"
+    bad = client.post("/api/v1/sms-gelen", json={"gonderen": "05551112233", "metin": "yardim lazim lutfen"},
+                      headers={"X-SMS-Anahtari": "gizli-anahtar"})
+    assert bad.status_code == 422                                              # konum yok
+
+
+def test_hazard_routing_and_advice(ctx):
+    client, _ = ctx
+    d = client.post("/api/v1/analiz", json={"mesaj": "Antakya'da doğalgaz kokusu var, apartmanda yangın çıktı"}).json()
+    assert d["ihtiyaclar"][:2] == ["Yangın", "Gaz kaçağı"] and d["birim"] == "İtfaiye" and d["oncelik"] == "Kritik"
+    assert d["acil"] and any("Elektrik düğmelerine" in o for o in d["oneriler"])
 
 
 def test_rate_limit(ctx):

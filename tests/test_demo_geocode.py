@@ -108,6 +108,23 @@ def test_reverse_short_address_and_cache(tmp_path):
     assert g2.reverse(41.24661, 32.68563).short == p.short and g2.fetch.calls == []
 
 
+def test_kinds_skip_wrong_type_and_feature_type(tmp_path):
+    rows = [{"lat": "39.93", "lon": "32.84", "display_name": "Ulus durağı", "addresstype": "railway"},
+            {"lat": "39.94", "lon": "32.85", "display_name": "Ulus, Altındağ", "addresstype": "quarter"}]
+    calls = []
+
+    def fetch(params, endpoint="search"):
+        calls.append(params)
+        return rows
+    g, _ = make(tmp_path, fetch=fetch)
+    p = g.search("Ulus, Ankara", kinds=frozenset({"quarter", "suburb"}))
+    assert (p.lat, p.kind) == (39.94, "quarter") and calls[0]["limit"] == 5            # istasyon atlandı
+    assert g.search("Ulus, Ankara", kinds=frozenset({"town"})) is None                   # uygun tür yok
+    assert g.search("Ulus, Ankara").kind == "railway" and calls[-1]["limit"] == 1       # türsüz: eski davranış
+    g.search("Karabük", feature="city")
+    assert calls[-1]["featureType"] == "city"
+
+
 def test_short_address_hides_road_numbers():
     from geocode import Place
     p = lambda road: Place(name="", lat=0, lon=0, display_name="x",

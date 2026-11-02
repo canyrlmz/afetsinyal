@@ -153,6 +153,24 @@ SUFFIXES = {"", "da", "de", "ta", "te", "dan", "den", "tan", "ten", "a", "e", "y
             "dayız", "deyiz", "tayız", "teyiz", "dayım", "deyim", "tayım", "teyim", "daymış", "deymiş", "ya", "yken",
             "dayken", "deyken", "nda", "nde", "lılar", "liler", "luyuz", "lıyız", "liyiz"}
 
+# OpenStreetMap sonuç türleri (Nominatim addresstype): düzeye uymayan sonuç (istasyon, durak, dükkân …) kabul edilmez
+MAHALLE_KINDS = frozenset({"suburb", "quarter", "neighbourhood", "city_district", "village", "hamlet", "residential",
+                           "isolated_dwelling", "croft"})
+ILCE_KINDS = frozenset({"town", "city", "county", "district", "municipality", "city_district", "village", "suburb",
+                        "borough"})
+ROAD_KINDS = frozenset({"road"})
+# Semt adayı olamayacak sık kelimeler (aday yine de haritada semt/mahalle türünde bulunursa kullanılır)
+_NOT_SEMT = {"merkez", "merkezde", "merkezi", "il", "ilçe", "ilçesi", "ilçesinde", "kardan", "yüzünden", "dolayı",
+             "yollar", "yol", "yolu", "acil", "yardım", "su", "yemek", "gıda", "ihtiyaç", "lazım", "var", "yok", "çok",
+             "bir", "iki", "üç", "kişi", "enkaz", "deprem", "sel", "kar", "için", "gibi", "şu", "an", "şimdi", "hemen",
+             "lütfen", "bizim", "annem", "babam", "evimiz", "ev", "bina", "binada", "bölgesi", "köyü", "köyünde",
+             "mahalle", "mahallesi", "mahallesinde", "mahalesi", "mah", "mh", "sokak", "sokağı", "sokakta", "sok",
+             "cadde", "caddesi", "caddesinde", "cad", "apartmanı", "apartman", "apt", "sitesi", "blok", "no"}
+
+# Semt adayından atılan ekler (uzundan kısaya): bulunma/ayrılma ve "-daki", "-dayım" gibi biçimler
+_SEMT_SUFFIXES = ("daymış", "deymiş", "dayız", "deyiz", "dayım", "deyim", "taydı", "teydi", "daydı", "deydi",
+                  "daki", "deki", "taki", "teki", "dan", "den", "tan", "ten", "da", "de", "ta", "te")
+
 _W = r"[a-zçğıöşü0-9]+"
 # Ad kısmı en fazla iki kelime; ikinci (öndeki) kelime yalnızca özgün metinde büyük harfle başlıyorsa alınır
 _ADDR = {
@@ -183,12 +201,17 @@ def _name(text: str, low: str, start: int, end: int, places: set) -> str:
 
 @dataclass
 class Address:
+    """Mesajdan çıkarılan adres. queries() OpenStreetMap sorgularını üretir."""
     il: str = ""
     ilce: str = ""
     mahalle: str = ""
     cadde: str = ""
     sokak: str = ""
     bina: str = ""
+    semt: str = ""                               # il/ilçe adından hemen sonra gelen kelime ("ankara ulus") — aday;
+                                                 # haritada semt/mahalle olarak bulunursa kullanılır, etikette yok
+    komsu_ilce: str = ""                         # mesajdaki ile değil başka ile bağlı ilçe ("kastamonu ılgaz":
+    komsu_il: str = ""                           # Ilgaz → Çankırı); yakınsa kullanılır (service.locate)
 
     def __bool__(self):
         return bool(self.il or self.ilce)            # şehri belli olmayan sokak/mahalle haritaya konamaz
@@ -202,21 +225,28 @@ class Address:
         return ", ".join([p for p in parts if p] + ([city] if city else []))
 
     def queries(self) -> list:
-        """Nominatim sorguları, en ayrıntılıdan en genele: [(sorgu, düzey)]. OSM'de mahalleler bazen "X Mahallesi",
-        bazen yalnızca "X" adıyla kayıtlı olduğundan ikisi de denenir."""
+        """Nominatim sorguları, en ayrıntılıdan en genele: [(sorgu, düzey, kabul edilen türler, featureType)].
+        OSM'de mahalleler bazen "X Mahallesi", bazen yalnızca "X" adıyla kayıtlı olduğundan ikisi de denenir. Tür
+        kontrolü şart: "Karabük Mahallesi, Karabük" ilk sonuç olarak tren istasyonu döndürür. İl düzeyinde
+        featureType=city ile şehir merkezi istenir; yoksa il sınırının geometrik ortası (çoğu zaman kırsal) gelir."""
         city = ", ".join(x for x in (self.ilce, self.il) if x)
         q = []
         street = (f"{self.cadde} Caddesi" if self.cadde else
                   (self.sokak if self.sokak.endswith("Sokak") else f"{self.sokak} Sokak") if self.sokak else "")
         if street and self.mahalle and city:
-            q.append((f"{street}, {self.mahalle} Mahallesi, {city}", "sokak"))
+            q.append((f"{street}, {self.mahalle} Mahallesi, {city}", "sokak", ROAD_KINDS, ""))
         if self.mahalle and city:
-            q.append((f"{self.mahalle} Mahallesi, {city}", "mahalle"))
-            q.append((f"{self.mahalle}, {city}", "mahalle"))
+            q.append((f"{self.mahalle} Mahallesi, {city}", "mahalle", MAHALLE_KINDS, ""))
+            q.append((f"{self.mahalle}, {city}", "mahalle", MAHALLE_KINDS, ""))
+        if self.semt and city and not self.mahalle:
+            q.append((f"{self.semt}, {city}", "semt", MAHALLE_KINDS, ""))
+        if self.komsu_ilce and not self.ilce:
+            q.append((f"{self.komsu_ilce}, {self.komsu_il}", "komsu", ILCE_KINDS, ""))
         if self.ilce:
-            q.append((city, "ilçe"))
+            q.append((city, "ilçe", ILCE_KINDS, ""))
         if self.il:
-            q.append((self.il, "il"))
+            q.append((self.il, "il", None, "city"))
+            q.append((self.il, "il", None, ""))
         return q
 
 
@@ -228,22 +258,37 @@ def extract_address(text: str) -> Address:
     low = tr_lower(text)
     a = Address()
     ils, ilces = [], []
-    for m in re.finditer(r"[a-zçğıöşü]+", low):
+    toks = list(re.finditer(r"[a-zçğıöşü]+", low))
+    matched = {}                                    # kelime sırası → tanınan il/ilçe adları
+    weak = []                                       # büyük harf şartını karşılamayan ilçe adayları
+    for i, m in enumerate(toks):
         tok, orig = m.group(0), text[m.start():m.end()]
         for table, bucket in ((IL_NAME, ils), (ILCE_NAME, ilces)):
             for n in range(len(tok), 1, -1):
                 stem, suf = tok[:n], tok[n:]
                 if stem in table and suf in SUFFIXES:
                     if stem in AMBIGUOUS and not orig[:1].isupper():
+                        if table is ILCE_NAME:
+                            weak.append((i, table[stem]))      # küçük harfli çok anlamlı ilçe ("kaş"): il tutarsa al
                         break
                     if table[stem] not in bucket:
                         bucket.append(table[stem])
+                    matched.setdefault(i, set()).add(table[stem])
                     break
+    # "antalya kaş": il yazılmışsa ve kelime o ilin ilçesiyse günlük dildeki anlamı (kaş, tut, bahçe …) değil yerdir
+    for i, c in weak:
+        if set(ILCE_ILS[tr_lower(c)]) & set(ils) and c not in ilces:
+            ilces.append(c)
+            matched.setdefault(i, set()).add(c)
     if ilces:
         cands = [(c, il) for c in ilces for il in ILCE_ILS[tr_lower(c)]]
         if ils:                                     # il yazılmışsa o ilin ilçesi
             hit = next(((c, il) for c, il in cands if il in ils), None)
             a.ilce, a.il = hit if hit else ("", ils[0])
+            if not hit:                             # başka ilin ilçesi: yakınsa kullanılmak üzere sakla
+                other = next(((c, il) for c, il in cands if len(ILCE_ILS[tr_lower(c)]) == 1), None)
+                if other:
+                    a.komsu_ilce, a.komsu_il = other
         else:                                       # il yok: adı tek bir ilde geçen, kişi adı olmayan ilçe tercih edilir
             uniq = sorted((c for c in ilces if len(ILCE_ILS[tr_lower(c)]) == 1),
                           key=lambda c: tr_lower(c) in PERSON_LIKE)
@@ -251,6 +296,18 @@ def extract_address(text: str) -> Address:
             a.il = ILCE_IL[tr_lower(a.ilce)] if uniq else ""      # "Yenice" tek başına: il belirsiz
     elif ils:
         a.il = ils[0]
+    # Semt adayı: seçilen il/ilçe adından hemen sonra gelen, sık kelime olmayan ilk kelime ("ankara ulus"). Başka
+    # ilin ilçesi olduğu için elenen ad da aday olabilir ("Ankara Ulus'ta": Ulus, Bartın'ın ilçesi ama semttir).
+    used = {i for i, names in matched.items() if names & {a.il, a.ilce} - {""}}
+    for i in sorted(used):
+        if i + 1 < len(toks) and i + 1 not in used:
+            w = toks[i + 1].group(0)
+            follows = low[toks[i].end():toks[i + 1].start()]
+            if len(w) >= 3 and w not in _NOT_SEMT and w not in _STOP and "," not in follows and "." not in follows:
+                # "ulusta", "kızılaydan" → kesme işareti olmadan yazılan bulunma/ayrılma ekini at
+                stem = next((w[:-len(s)] for s in _SEMT_SUFFIXES if w.endswith(s) and len(w) - len(s) >= 3), w)
+                a.semt = _title(stem)
+                break
     places = set(IL_NAME) | set(ILCE_NAME)
     for kind, rx in _ADDR.items():
         m = rx.search(low)
@@ -266,4 +323,8 @@ def extract_address(text: str) -> Address:
         if kind == "bina":
             name += " Sitesi" if m.group(2).startswith("site") else " Apt."
         setattr(a, kind, name)
+    if a.mahalle and tr_lower(a.mahalle) == tr_lower(a.il):
+        a.mahalle = ""      # "Karabük mahallesi" (il Karabük) → şehrin kendisi; ilçe adlı mahalleler (Yeşilyurt) kalır
+    if a.semt and (a.mahalle or a.cadde or a.sokak or a.bina):
+        a.semt = ""         # daha ayrıntılı adres varsa semt adayına gerek yok
     return a

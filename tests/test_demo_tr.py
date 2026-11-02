@@ -30,9 +30,25 @@ def test_full_address():
     a = extract_address("Antakya Cumhuriyet Mahallesi 5. Sokak Yıldız Apartmanı enkaz altında 3 kişi var")
     assert (a.il, a.ilce, a.mahalle, a.sokak, a.bina) == ("Hatay", "Antakya", "Cumhuriyet", "5. Sokak", "Yıldız Apt.")
     assert a.label == "Cumhuriyet Mah., 5. Sokak, Yıldız Apt., Antakya / Hatay"
-    assert a.queries() == [("5. Sokak, Cumhuriyet Mahallesi, Antakya, Hatay", "sokak"),
-                           ("Cumhuriyet Mahallesi, Antakya, Hatay", "mahalle"), ("Cumhuriyet, Antakya, Hatay", "mahalle"),
-                           ("Antakya, Hatay", "ilçe"), ("Hatay", "il")]
+    assert [(q, lvl) for q, lvl, _, _ in a.queries()] == [
+        ("5. Sokak, Cumhuriyet Mahallesi, Antakya, Hatay", "sokak"), ("Cumhuriyet Mahallesi, Antakya, Hatay", "mahalle"),
+        ("Cumhuriyet, Antakya, Hatay", "mahalle"), ("Antakya, Hatay", "ilçe"), ("Hatay", "il"), ("Hatay", "il")]
+    kinds = {lvl: k for _, lvl, k, _ in a.queries()}
+    assert "railway" not in kinds["mahalle"] and "quarter" in kinds["mahalle"] and kinds["sokak"] == {"road"}
+    assert [f for _, lvl, _, f in a.queries() if lvl == "il"] == ["city", ""]     # önce şehir merkezi
+
+
+def test_phone_screenshot_cases():
+    k = extract_address("Karabük mahallesi acil yardım ve su ihtiyacı kardan dolayı yollar kapalı")
+    assert (k.il, k.mahalle) == ("Karabük", "")             # il adıyla aynı "mahalle" = şehrin kendisi (eskiden istasyon)
+    u = extract_address("ankara ulus kardan dolayı yollar kapalı ulaşım ihtiyacı var")
+    assert (u.il, u.semt) == ("Ankara", "Ulus") and u.label == "Ankara"            # semt adayı etikette yok
+    assert ("Ulus, Ankara", "semt") in [(q, lvl) for q, lvl, _, _ in u.queries()]
+    assert extract_address("ankara ulusta göçük altındayım yardım edin").semt == "Ulus"   # -ta eki atılır
+    assert extract_address("Ankara Kızılaydan geçiyorduk").semt == "Kızılay"
+    assert extract_address("Ankara Ulus'ta göçük var").semt == "Ulus"                # kesme işaretli
+    assert extract_address("Ankara merkezde kar var").semt == ""                     # sık kelime aday olmaz
+    assert extract_address("Antakya Cumhuriyet Mahallesi enkaz").semt == ""          # mahalle varken gerek yok
 
 
 def test_suffixes_and_case():
@@ -54,6 +70,13 @@ def test_whole_turkey():
     assert (y.ilce, y.il) == ("Yenice", "")
     assert extract_address("Karabük Yenice'de köprü yıkıldı").label == "Yenice / Karabük"
     assert extract_address("Fatih'ten haber alamıyorum, Antakya'daydı").label == "Antakya / Hatay"  # kişi adı
+
+
+def test_ambiguous_ilce_accepted_when_il_matches():
+    k = extract_address("yardım lazım antalya kaş. Yaralı / hasta var")
+    assert (k.ilce, k.il, k.semt) == ("Kaş", "Antalya", "")                     # telefondaki ekran: eskiden "Kasaba" köyü
+    assert extract_address("kaşım acıyor").ilce == ""                            # il yoksa günlük kelime
+    assert extract_address("Ankara bahçe kapısı").ilce == ""                     # başka ilin ilçesi değilse yine yok
 
 
 def test_ambiguous_words_need_capital():

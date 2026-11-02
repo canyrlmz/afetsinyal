@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from hazards import units as hazard_units
+
 # İhtiyaç (ekran adı) → (birim, acil hat, öncelik)
 UNITS = {
     "Kurtarma": ("AFAD Arama Kurtarma", "112", "Kritik"),
@@ -20,11 +22,14 @@ UNITS = {
     "Elektrik / iletişim": ("AFAD Lojistik", "122", "Normal"),
     "Lojistik": ("AFAD Lojistik", "122", "Normal"),
 }
+# Afet/acil durum kataloğundaki ihtiyaçlar (yangın, sel, heyelan, gaz kaçağı …); vatandaş için hepsi 112
+UNITS.update({k: v for k, v in hazard_units().items() if k not in UNITS})
 REVIEW_UNIT = ("Koordinasyon merkezi", "", "İncelenecek")
 PRIORITY_ORDER = ["Kritik", "Yüksek", "Normal", "İncelenecek"]
 
 # Yöneticiye giden özet cümlesinde ihtiyacın okunuşu
 NEED_PHRASE = {
+    "Yangın": "yangın", "Sel / su baskını": "sel / su baskını", "Gaz kaçağı": "gaz kaçağı",
     "Kurtarma": "enkaz / mahsur kalma (arama kurtarma)", "Sağlık": "sağlık", "Güvenlik (yağma)": "güvenlik",
     "Su": "su", "Gıda": "gıda", "Barınma": "barınma (çadır, battaniye)", "Giysi": "giysi",
     "Elektrik / iletişim": "elektrik / iletişim", "Lojistik": "ulaşım / lojistik",

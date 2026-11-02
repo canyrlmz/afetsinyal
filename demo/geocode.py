@@ -28,6 +28,7 @@ class Place:
     display_name: str                    # Nominatim'in tam adı (ör. "Meyerland, Houston, Harris County, Texas, …")
     bbox: tuple = ()                     # (güney, kuzey, batı, doğu); yalnızca bölge için kullanılır
     address: dict = field(default_factory=dict)   # yalnızca ters aramada: Nominatim adres parçaları
+    kind: str = ""                       # Nominatim addresstype (suburb, quarter, town, city, railway, road …)
 
     @property
     def short(self) -> str:
@@ -75,8 +76,10 @@ class Geocoder:
             with open(cache_path, encoding="utf-8") as f:
                 self.cache = json.load(f)
 
-    def _query(self, key: str, params: dict, endpoint: str = "search"):
-        """Önbellekli, hız sınırlı tek sorgu. Bulunamazsa None (önbelleğe de None yazılır)."""
+    def _query(self, key: str, params: dict, endpoint: str = "search", kinds: frozenset | None = None):
+        """Önbellekli, hız sınırlı tek sorgu. Bulunamazsa None (önbelleğe de None yazılır).
+        kinds verilirse ilk 5 sonuçtan türü (addresstype) bu kümede olan ilki seçilir — ör. "Ulus, Ankara" için
+        ilk sonuç bir tren durağı, semt kaydı 4. sırada."""
         with self._lock:
             if key in self.cache:
                 hit = self.cache[key]
@@ -87,17 +90,21 @@ class Geocoder:
                     self.sleep(wait)
             try:
                 if endpoint == "search":
-                    res = self.fetch({**params, "format": "jsonv2", "limit": 1})
+                    res = self.fetch({**params, "format": "jsonv2", "limit": 5 if kinds else 1})
                 else:
                     res = self.fetch({**params, "format": "jsonv2", "addressdetails": 1}, endpoint=endpoint)
             finally:
                 self._last = self.clock()
             place = None
-            r = (res[0] if res else None) if isinstance(res, list) else (res if res and "lat" in res else None)
+            if isinstance(res, list):
+                r = next((x for x in res if not kinds or x.get("addresstype") in kinds), None)
+            else:
+                r = res if res and "lat" in res else None
             if r:
                 bb = tuple(float(x) for x in r.get("boundingbox", ()))
                 place = Place(name=params.get("q", ""), lat=float(r["lat"]), lon=float(r["lon"]),
-                              display_name=r.get("display_name", ""), bbox=bb, address=r.get("address", {}))
+                              display_name=r.get("display_name", ""), bbox=bb, address=r.get("address", {}),
+                              kind=r.get("addresstype", ""))
             self.cache[key] = asdict(place) if place else None
             self._save()
             return place
@@ -111,12 +118,19 @@ class Geocoder:
             json.dump(self.cache, f, ensure_ascii=False, indent=0)
         os.replace(tmp, self.cache_path)
 
-    def search(self, query: str, countrycodes: str = "tr"):
-        """Serbest sorgu, ülkeyle sınırlı (ör. "Cumhuriyet Mahallesi, Antakya, Hatay")."""
+    def search(self, query: str, countrycodes: str = "tr", kinds: frozenset | None = None, feature: str = ""):
+        """Serbest sorgu, ülkeyle sınırlı (ör. "Cumhuriyet Mahallesi, Antakya, Hatay"). kinds: kabul edilen sonuç
+        türleri; feature: Nominatim featureType (ör. "city": il adı için il sınırının ortası değil şehir merkezi)."""
         query = " ".join(query.split())
         if not query:
             return None
-        return self._query(f"search|{countrycodes}|{query.lower()}", {"q": query, "countrycodes": countrycodes})
+        params = {"q": query, "countrycodes": countrycodes}
+        if feature:
+            params["featureType"] = feature
+        key = f"search|{countrycodes}|{query.lower()}"
+        if kinds or feature:
+            key += f"|{feature}|{','.join(sorted(kinds or ()))}"
+        return self._query(key, params, kinds=frozenset(kinds) if kinds else None)
 
     def reverse(self, lat: float, lon: float):
         """Koordinat → adres (haritada işaretlenen / GPS noktası). Yalnızca koordinat gönderilir."""

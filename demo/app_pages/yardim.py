@@ -12,11 +12,11 @@ ss.setdefault("step", "yaz")
 ss.setdefault("pick_ver", 0)
 ss.setdefault("map_ver", 0)
 
-NEED_ICON = {"Kurtarma": ":material/construction:", "Sağlık": ":material/medical_services:",
+NEED_ICON = {"Yangın": ":material/local_fire_department:", "Kurtarma": ":material/construction:", "Sağlık": ":material/medical_services:",
              "Su": ":material/water_drop:", "Gıda": ":material/restaurant:", "Barınma": ":material/camping:",
              "Giysi": ":material/checkroom:", "Elektrik / iletişim": ":material/bolt:",
              "Lojistik": ":material/local_shipping:", "Güvenlik (yağma)": ":material/local_police:"}
-ZOOM = {"sokak": 17, "mahalle": 15, "harita": 16, "gps": 16, "ilçe": 12, "il": 9}
+ZOOM = {"sokak": 17, "mahalle": 15, "semt": 15, "harita": 16, "gps": 16, "ilçe": 12, "il": 11}
 LEVEL_TR = {"ilçe": "ilçe", "il": "il"}
 ILLER_SIRALI = sorted(ILLER, key=lambda s: s.replace("Ç", "C~").replace("İ", "I~").replace("Ş", "S~")
                       .replace("Ö", "O~").replace("Ü", "U~"))
@@ -76,6 +76,8 @@ elif ss.step == "onay":
         st.markdown("##### :material/location_on: Konumunuz")
         if a.place:
             st.markdown(f"### {a.place}")
+        for note in a.notes:
+            st.info(note, icon=":material/info:")
         if a.level in ("harita", "gps"):
             st.success("Yeriniz haritada işaretlendi. Gerekirse iğneyi sürükleyerek düzeltebilirsiniz.",
                        icon=":material/where_to_vote:")
