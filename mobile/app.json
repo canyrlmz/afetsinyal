@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Afet Yardım",
+    "slug": "afet-yardim",
+    "scheme": "afetyardim",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "tr.humaid.afetyardim"
+    },
+    "android": {
+      "package": "tr.humaid.afetyardim",
+      "adaptiveIcon": {
+        "backgroundColor": "#FEE2E2",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Yardım ekiplerinin sizi bulabilmesi için konumunuz kullanılır. Konum yalnızca talep gönderdiğinizde paylaşılır."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "apiPort": 8765
+    }
+  }
+}
