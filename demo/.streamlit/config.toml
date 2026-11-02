@@ -1,0 +1,58 @@
+# HumAID demo teması (açık/koyu; kullanıcı ayarlardan değiştirebilir). Yazı tipi Google Fonts'tan yüklenir.
+[client]
+toolbarMode = "minimal"          # "Deploy" vb. geliştirici düğmeleri gizli
+
+[theme]
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "8px"
+buttonRadius = "8px"
+font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+baseFontSize = 16
+headingFontSizes = ["34px", "27px", "22px", "19px", "17px", "15px"]
+headingFontWeights = [700, 700, 600, 600, 600, 600]
+metricValueFontSize = "34px"
+metricValueFontWeight = 700
+
+[theme.light]
+primaryColor = "#DC2626"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F8FAFC"
+textColor = "#0F172A"
+linkColor = "#B91C1C"
+borderColor = "#E2E8F0"
+grayColor = "#64748B"
+redColor = "#DC2626"
+orangeColor = "#EA580C"
+yellowColor = "#CA8A04"
+greenColor = "#16A34A"
+blueColor = "#2563EB"
+chartCategoricalColors = ["#DC2626", "#F59E0B", "#64748B", "#2563EB", "#16A34A", "#8B5CF6", "#0EA5E9"]
+dataframeHeaderBackgroundColor = "#F8FAFC"
+dataframeBorderColor = "#E2E8F0"
+
+[theme.dark]
+primaryColor = "#EF4444"
+backgroundColor = "#0B1120"
+secondaryBackgroundColor = "#111827"
+textColor = "#F1F5F9"
+linkColor = "#FCA5A5"
+borderColor = "#1F2937"
+grayColor = "#94A3B8"
+redColor = "#F87171"
+orangeColor = "#FB923C"
+yellowColor = "#FACC15"
+greenColor = "#4ADE80"
+blueColor = "#60A5FA"
+chartCategoricalColors = ["#F87171", "#FBBF24", "#94A3B8", "#60A5FA", "#4ADE80", "#A78BFA", "#38BDF8"]
+dataframeHeaderBackgroundColor = "#111827"
+dataframeBorderColor = "#1F2937"
+
+[theme.light.sidebar]
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#F1F5F9"
+
+[theme.dark.sidebar]
+backgroundColor = "#070B16"
+secondaryBackgroundColor = "#111827"
