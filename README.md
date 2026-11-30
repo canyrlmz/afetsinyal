@@ -21,7 +21,7 @@ AfetSinyal finds messages asking for urgent help (rescue, water, medical aid…)
 - **Strict data discipline.** `train` is used only for the baseline, `dev-A` for prompt and rule development, and `dev-B` only as a secondary check of a frozen config. `test` is reserved for a single final evaluation and never read during development.
 - **Uncertainty, not just point scores.** Results are reported with paired bootstrap confidence intervals (2,000 resamples) and Wilson intervals. Enriched samples are re-weighted back to the real class balance.
 - **Reproducible and free to run.** There are no paid APIs. Models run on free Colab/Kaggle T4 GPUs with greedy decoding, and runs are resumable and refuse to mix configurations.
-- **Tested without a GPU.** 195 tests cover the pipeline, schema validation, decision rules, metrics, API and demo using synthetic data and mock models.
+- **Tested without a GPU.** 283 tests cover the pipeline, schema validation, decision rules, metrics, API and demo using synthetic data and mock models.
 
 ## Findings (dev-A: 3,898 messages, 134 urgent)
 
